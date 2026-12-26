@@ -1,0 +1,32 @@
+# Band 1.0
+
+Band is an independent Android application for Huawei Band 8. It is not affiliated with Huawei.
+Copyright 2026 Band contributors. Distributed under GNU AGPL version 3 or later. See LICENSE.
+Corresponding source and build instructions are distributed at https://github.com/codezyu/band.
+
+## Gadgetbridge attribution
+
+Gadgetbridge contributors, AGPL-3.0-or-later. Upstream release 0.95.1, commit
+97d03b7809f8efe8be4dac9f37e7c70b3e3ef44b
+https://codeberg.org/Freeyourgadget/Gadgetbridge/src/tag/0.95.1
+
+Modified in December 2026. Original author and copyright notices retained in adapted Java sources.
+In app/src/main/java/com/codezyu/band/wire, the packet, request, TLV, file, session and sequence types
+come from Gadgetbridge devices/huawei, devices/huawei/packets and service/devices/huawei/requests.
+CryptoUtils and GB include selected helpers from util/CryptoUtils, util/GB, util/CheckSums and
+devices/huawei/HuaweiUtil. The port changes namespaces, reduces device and packet coverage,
+removes framework dependencies and diagnostic output, and adapts authentication sequencing
+to a local identity and coroutine transport. Request and PairIdentity provide the new adapter.
+
+Kotlin Bluetooth sessions, capabilities, controls and file transfer follow the
+HuaweiSupportProvider, HuaweiState, HuaweiFileDownloadManager, HuaweiUploadManager,
+HuaweiFwHelper, HuaweiWatchfaceManager, AsynchronousResponse, HuaweiDataSyncFindDevice
+and requests from that release. Rust record mappings follow FitnessData, GetSleepDataRequest,
+HuaweiSampleProvider, HuaweiTruSleepParser and HuaweiTrueSleepSequenceDataParser. The user interface,
+on-device store, interval merging, export flow and release client are specific to Band.
+
+## Other software
+
+Gradle wrapper, AndroidX, Jetpack Compose, Kotlin and Material icons are distributed under
+Apache-2.0. Rust dependencies are pinned in core/Cargo.lock. SQLite is in the public domain.
+Android and Huawei product names identify compatible devices only.

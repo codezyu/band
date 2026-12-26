@@ -1,0 +1,264 @@
+use crate::{
+    records::{Batch, Point, Stage},
+    sleep::sessions,
+    Result,
+};
+use rusqlite::{params, Connection, OpenFlags};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+};
+
+pub fn open(path: &str) -> Result<Connection> {
+    let db = Connection::open(path)?;
+    db.execute_batch("PRAGMA user_version=1;
+        CREATE TABLE IF NOT EXISTS points(t INTEGER NOT NULL,metric TEXT NOT NULL,v INTEGER NOT NULL,
+            PRIMARY KEY(t,metric)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS by_metric ON points(metric,t);
+        CREATE TABLE IF NOT EXISTS stages(start INTEGER NOT NULL,end INTEGER NOT NULL,phase INTEGER NOT NULL,
+            source INTEGER NOT NULL,PRIMARY KEY(start,source)) WITHOUT ROWID;")?;
+    Ok(db)
+}
+
+pub fn ingest(db: &mut Connection, batch: Batch) -> Result<Value> {
+    let (points, stages) = batch.expand()?;
+    let tx = db.transaction()?;
+    {
+        let mut p = tx.prepare("INSERT OR REPLACE INTO points VALUES(?,?,?)")?;
+        for Point(t, k, v) in &points {
+            p.execute(params![t, k, v])?;
+        }
+        let mut s = tx.prepare("INSERT OR REPLACE INTO stages VALUES(?,?,?,?)")?;
+        for Stage(a, b, kind, source) in &stages {
+            if *a > 0 && a < b {
+                s.execute(params![a, b, kind, source])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(json!({"points":points.len(),"stages":stages.len()}))
+}
+
+#[derive(Default, Serialize)]
+struct Day {
+    start: i64,
+    metrics: BTreeMap<String, i64>,
+    nights: i64,
+    nap: i64,
+}
+
+pub fn dashboard(db: &Connection, bounds: Vec<i64>) -> Result<Value> {
+    if bounds.len() < 2 || !bounds.windows(2).all(|x| x[1] > x[0]) {
+        return Err("无效日期区间".into());
+    }
+    let mut days: Vec<_> = bounds[..bounds.len() - 1]
+        .iter()
+        .map(|&start| Day {
+            start,
+            ..Day::default()
+        })
+        .collect();
+    let begin = bounds[0];
+    let end = *bounds.last().unwrap();
+    let focus = days.last().unwrap().start;
+    let mut query = db.prepare(
+        "SELECT start,end,phase,source FROM stages WHERE end>=? AND start<? ORDER BY start",
+    )?;
+    let stages = query
+        .query_map(params![begin - 86400, end + 86400], |r| {
+            Ok(Stage(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut wake = vec![];
+    for s in sessions(stages) {
+        if s.end < begin || s.end >= end {
+            continue;
+        }
+        let d = &mut days[bounds.partition_point(|&b| b <= s.end) - 1];
+        if s.nap {
+            d.nap += s.recorded;
+        } else {
+            d.nights += s.recorded;
+        }
+        *d.metrics.entry("sleep".into()).or_default() += s.recorded;
+        if s.end >= focus {
+            wake.push(s);
+        }
+    }
+    let points_from = wake.first().map_or(focus, |s| s.start.min(focus));
+    let mut points = vec![];
+    let mut query = db.prepare("SELECT t,metric,v FROM points WHERE t>=? AND t<? ORDER BY t")?;
+    let rows = query.query_map(params![begin.min(points_from), end], |r| {
+        Ok(Point(r.get(0)?, r.get(1)?, r.get(2)?))
+    })?;
+    let mut aggregates: Vec<BTreeMap<String, (i64, i64)>> =
+        (0..days.len()).map(|_| BTreeMap::new()).collect();
+    let mut totals = vec![BTreeMap::new(); days.len()];
+    for r in rows {
+        let p = r?;
+        if p.0 >= begin {
+            let i = bounds.partition_point(|&b| b <= p.0) - 1;
+            if let Some(metric) = p.1.strip_prefix("total_") {
+                totals[i].insert(metric.to_owned(), p.2 as i64);
+            } else {
+                let item = aggregates[i].entry(p.1.clone()).or_default();
+                item.0 += p.2 as i64;
+                item.1 += 1;
+            }
+        }
+        if p.0 >= points_from {
+            points.push(p);
+        }
+    }
+    for ((day, stats), reported) in days.iter_mut().zip(aggregates).zip(totals) {
+        for (metric, (sum, count)) in stats {
+            let value = match metric.as_str() {
+                "steps" | "energy" | "distance" => sum,
+                _ => (sum + count / 2) / count,
+            };
+            day.metrics.insert(metric, value);
+        }
+        // A reported total covers the full day even if the band has pruned older pages.
+        for (k, v) in reported {
+            let entry = day.metrics.entry(k).or_default();
+            *entry = (*entry).max(v);
+        }
+    }
+    Ok(json!({"days":days,"sessions":wake,"points":points}))
+}
+
+pub fn export(db: &Connection, path: &str, format: &str) -> Result<Value> {
+    if format == "sqlite" {
+        db.backup(rusqlite::DatabaseName::Main, path, None)?;
+        return Ok(json!({}));
+    }
+    let mut output = BufWriter::new(File::create(path)?);
+    let csv = format == "csv";
+    if csv {
+        writeln!(output, "start_unix,end_unix,metric,value,source")?;
+    } else {
+        write!(output, "{{\"version\":1,\"points\":[")?;
+    }
+    let mut q = db.prepare("SELECT t,metric,v FROM points ORDER BY t,metric")?;
+    for (i, row) in q
+        .query_map([], |r| Ok(Point(r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .enumerate()
+    {
+        let p = row?;
+        if csv {
+            writeln!(output, "{},,{},{},band", p.0, p.1, p.2)?;
+        } else {
+            if i > 0 {
+                write!(output, ",")?;
+            }
+            serde_json::to_writer(&mut output, &p)?;
+        }
+    }
+    if !csv {
+        write!(output, "],\"stages\":[")?;
+    }
+    let mut q = db.prepare("SELECT start,end,phase,source FROM stages ORDER BY start,source")?;
+    for (i, row) in q
+        .query_map([], |r| {
+            Ok(Stage(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .enumerate()
+    {
+        let s = row?;
+        if csv {
+            writeln!(output, "{},{},sleep_phase,{},{}", s.0, s.1, s.2, s.3)?;
+        } else {
+            if i > 0 {
+                write!(output, ",")?;
+            }
+            serde_json::to_writer(&mut output, &s)?;
+        }
+    }
+    if !csv {
+        write!(output, "]}}")?;
+    }
+    output.flush()?;
+    Ok(json!({}))
+}
+
+pub fn restore(db: &mut Connection, path: &str) -> Result<Value> {
+    let input = Connection::open_with_flags(Path::new(path), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    if input.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != 1 {
+        return Err("请选择 Band 导出的 SQLite 备份".into());
+    }
+    let tx = db.transaction()?;
+    tx.execute_batch("DELETE FROM points; DELETE FROM stages;")?;
+    {
+        let mut points = tx.prepare("INSERT INTO points VALUES(?,?,?)")?;
+        let mut stages = tx.prepare("INSERT INTO stages VALUES(?,?,?,?)")?;
+        let mut q = input.prepare("SELECT t,metric,v FROM points")?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            points.execute(params![
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i32>(2)?
+            ])?;
+        }
+        let mut q = input.prepare("SELECT start,end,phase,source FROM stages")?;
+        let mut rows = q.query([])?;
+        while let Some(r) = rows.next()? {
+            stages.execute(params![
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, u8>(2)?,
+                r.get::<_, u8>(3)?
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(json!({}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(db: &mut Connection) {
+        let text = r#"{"points":[[86401,"steps",17],[86405,"steps",3],[86405,"hr",71],[86408,"hr",72],[86406,"total_steps",62],[86300,"hr",52]],"stages":[[86000,86500,0,0],[86400,86460,4,2],[90000,90600,5,2]]}"#;
+        ingest(db, serde_json::from_str(text).unwrap()).unwrap();
+    }
+    #[test]
+    fn page_replay_and_midnight() {
+        let mut db = open(":memory:").unwrap();
+        fixture(&mut db);
+        fixture(&mut db);
+        let r = dashboard(&db, vec![0, 86400, 172800]).unwrap();
+        assert_eq!(r["days"][1]["metrics"]["steps"], 62);
+        assert_eq!(r["days"][1]["metrics"]["hr"], 72);
+        assert_eq!(r["days"][1]["nights"], 440);
+        assert_eq!(r["days"][1]["nap"], 600);
+        assert_eq!(r["days"][1]["metrics"]["sleep"], 1040);
+        assert!(r["days"][0]["metrics"]["sleep"].is_null());
+        assert_eq!(r["points"].as_array().unwrap().len(), 6);
+    }
+    #[test]
+    fn export_and_restore() {
+        let mut db = open(":memory:").unwrap();
+        fixture(&mut db);
+        let path = std::env::temp_dir().join(format!("band-export-{}", std::process::id()));
+        let file = path.to_str().unwrap();
+        export(&db, file, "json").unwrap();
+        let j: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        assert_eq!(j["stages"].as_array().unwrap().len(), 3);
+        export(&db, file, "csv").unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap().lines().count(), 10);
+        std::fs::remove_file(file).unwrap();
+        export(&db, file, "sqlite").unwrap();
+        let mut other = open(":memory:").unwrap();
+        restore(&mut other, file).unwrap();
+        assert_eq!(
+            dashboard(&other, vec![86400, 172800]).unwrap(),
+            dashboard(&db, vec![86400, 172800]).unwrap()
+        );
+        std::fs::remove_file(file).unwrap();
+    }
+}
