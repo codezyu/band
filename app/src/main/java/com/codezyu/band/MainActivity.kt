@@ -133,7 +133,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                             }
                         }else when(page){
                             Page.DEVICE->Device(band,s,::go){connect(false)}
-                            Page.PAIR->PairPage(band,s,{connect(true)}){d->
+                            Page.PAIR->PairPage(s,{connect(true)}){d->
                                 job=scope.launch {
                                     scanJob?.cancelAndJoin()
                                     band.sync(d)

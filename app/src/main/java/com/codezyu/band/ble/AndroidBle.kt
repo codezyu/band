@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.UUID
@@ -137,8 +136,8 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     }
     override suspend fun send(bytes:ByteArray,maxBlock:Int) {
         val size=minOf(maxWrite,maxBlock).coerceAtLeast(1)
-        val mode=if(writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE!=0)
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        val mode=if(writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         for (i in bytes.indices step size) {
             val part=bytes.copyOfRange(i,minOf(i+size,bytes.size))
             val done=CompletableDeferred<Unit>()

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,7 +39,11 @@ val accent @Composable get() = scheme.primary
 val corner=RoundedCornerShape(23.dp)
 val mutedBox @Composable get() = scheme.surfaceVariant
 fun time(epoch:Long) = Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
-fun duration(minutes:Int) = if (minutes>=60) "${minutes/60} 小时 ${minutes%60} 分" else "$minutes 分"
+fun duration(minutes:Int) = when {
+    minutes >= 60 && minutes % 60 == 0 -> "${minutes/60} 小时"
+    minutes >= 60 -> "${minutes/60} 小时 ${minutes%60} 分"
+    else -> "$minutes 分钟"
+}
 fun clock(value:LocalTime) = value.format(DateTimeFormatter.ofPattern("HH:mm"))
 fun dateLabel(day:LocalDate) = day.format(DateTimeFormatter.ofPattern(if(day.year==LocalDate.now().year) "M月d日 EEEE" else "yyyy年M月d日",Locale.CHINA))
 fun syncLabel(t:Long):String {
@@ -145,6 +150,6 @@ val metrics=listOf(
     Metric("stress","压力","",Color(0xFF9751D4),Icons.Rounded.SelfImprovement,"来自已完成校准的手环记录。"),
     Metric("hrv","夜间 HRV","毫秒",Color(0xFF4864D7),Icons.Rounded.GraphicEq,"仅在固件返回夜间平均 HRV 时显示。"),
     Metric("energy","消耗","千卡",Color(0xFFDE711D),Icons.Rounded.LocalFireDepartment,"采用手环活动记录中的热量数值。",true),
-    Metric("steps","步数","步",Mint,Icons.Rounded.DirectionsWalk,"按本地日期汇总活动页，合并设备报告的当日累计值。",true),
+    Metric("steps","步数","步",Mint,Icons.AutoMirrored.Rounded.DirectionsWalk,"按本地日期汇总活动页，合并设备报告的当日累计值。",true),
     Metric("distance","距离","米",Color(0xFF14838D),Icons.Rounded.Route,"采用手环记录的活动距离。",true)
 )

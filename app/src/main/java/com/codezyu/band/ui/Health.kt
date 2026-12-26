@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +28,7 @@ import kotlin.math.*
             Text("连接华为手环 8",fontSize=20.sp,fontWeight=FontWeight.Bold,color=ink)
             Caption("通过蓝牙同步，记录保存在本机",Modifier.padding(top=6.dp,bottom=14.dp))
             Button(onClick=open,shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(horizontal=18.dp,vertical=11.dp)){
-                Icon(Icons.Rounded.BluetoothSearching,null,Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Rounded.BluetoothSearching,null,Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("添加手环",fontWeight=FontWeight.SemiBold)
             }

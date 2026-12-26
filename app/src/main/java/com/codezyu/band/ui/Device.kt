@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -108,12 +109,12 @@ enum class Page(val title:String) {
     },dismissButton={TextButton(cancel){Text("取消")}})
 }
 
-@Composable fun PairPage(band:Band,s:BandState,scan:()->Unit,pair:(Peripheral)->Unit){
+@Composable fun PairPage(s:BandState,scan:()->Unit,pair:(Peripheral)->Unit){
     CardBox{
         Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){ FaceIllustration(Modifier.size(120.dp,164.dp),false) }
         Text("华为手环 8",fontSize=21.sp,fontWeight=FontWeight.Bold,color=ink)
         Caption("打开手机蓝牙，点亮手环并将它靠近手机。请在手环上确认首次配对。",Modifier.padding(vertical=12.dp))
-        Primary(if(s.scanning)"正在搜索…" else "搜索附近手环", !s.scanning && !s.busy,Icons.Rounded.BluetoothSearching,scan)
+        Primary(if(s.scanning)"正在搜索…" else "搜索附近手环", !s.scanning && !s.busy,Icons.AutoMirrored.Rounded.BluetoothSearching,scan)
     }
     Status(s)
     if(s.found.isNotEmpty()){
