@@ -214,7 +214,14 @@ enum class Page(val title:String) {
         scope.launch {
             running=true
             try { block() }
-            catch(e:Exception) { status=if(e is java.io.IOException && e.message?.any{it.code>255}==true)e.message!! else "操作未完成，请检查网络或系统安装权限后重试。" }
+            catch(e:CancellationException) { throw e }
+            catch(e:Exception) {
+                status=when {
+                    e is java.io.IOException && e.message?.any{it.code>255}==true -> e.message!!
+                    e is java.io.IOException -> "连接 GitHub 失败，请检查网络后重试。"
+                    else -> "无法完成更新，请检查安装权限后重试。"
+                }
+            }
             finally { running=false;progress=-1 }
         }
     }
@@ -227,7 +234,12 @@ enum class Page(val title:String) {
             launch{
                 latest=null;apk=null;status="正在查询 GitHub…"
                 latest=checkLatest()
-                status=if(latest==null)"当前已是最新版本" else "发现新版本"
+                apk=latest?.let { cachedUpdate(ctx,it) }
+                status=when{
+                    latest==null -> "当前已是最新版本"
+                    apk!=null -> "已下载，安装包和签名校验通过"
+                    else -> "发现新版本"
+                }
             }
         }
         if(running && progress>=0) LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth().padding(top=14.dp))
@@ -236,9 +248,9 @@ enum class Page(val title:String) {
     latest?.let { r->
         CardBox{
             Text("Band ${r.version}   ·   ${"%.1f".format(r.size/1048576.0)} MB",fontWeight=FontWeight.Bold,color=ink)
-            Caption(r.notes,Modifier.padding(vertical=14.dp))
+            Spacer(Modifier.height(14.dp))
             if(apk==null){
-                Primary("下载更新",!running,Icons.Rounded.Download){
+                Primary(if(progress>=0)"正在下载 $progress%" else "下载更新",!running,Icons.Rounded.Download){
                     launch{
                         status="正在下载…"
                         apk=download(ctx,r){progress=it}
@@ -253,6 +265,7 @@ enum class Page(val title:String) {
                     }
                 }
             }
+            if(r.notes.isNotBlank()) Caption(r.notes,Modifier.padding(top=14.dp))
         }
     }
 }

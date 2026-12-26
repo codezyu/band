@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import com.codezyu.band.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -17,7 +18,12 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
-data class Release(val version:String,val code:Int,val url:String,val size:Long,val digest:String,val notes:String)
+data class Release(val version:String,val code:Int,val url:String,val size:Long,val digest:String,val notes:String,
+                   val assetId:Long) {
+    val downloadUrls:List<String> get() = if (assetId>0) listOf(
+        "https://api.github.com/repos/$repo/releases/assets/$assetId",url
+    ) else listOf(url)
+}
 private const val repo="codezyu/band"
 private const val latest="https://api.github.com/repos/$repo/releases/latest"
 private val versionSyntax=Regex("""v(\d+)\.(\d{1,2})\.(\d{1,2})""")
@@ -37,7 +43,8 @@ fun parseRelease(json:String,current:Int):Release? {
     val url="https://github.com/$repo/releases/download/$tag/$filename"
     if(file.getString("browser_download_url")!=url) throw IOException("安装包地址与发布仓库不一致")
     return Release(tag.removePrefix("v"),code,url,file.getLong("size"),
-        file.optString("digest").removePrefix("sha256:"),info.optString("body").trim().take(2000))
+        file.optString("digest").removePrefix("sha256:"),info.optString("body").trim().take(2000),
+        file.optLong("id",0L))
 }
 
 /** No application data is passed to this module. Only opened by explicit update actions. */
@@ -54,6 +61,8 @@ private fun <T> github(url:String,block:(HttpsURLConnection)->T):T {
             c.connectTimeout=15000
             c.readTimeout=30000
             c.setRequestProperty("User-Agent","Band-Android")
+            if (address.host=="api.github.com" && address.path.startsWith("/repos/$repo/releases/assets/"))
+                c.setRequestProperty("Accept","application/octet-stream")
             when(val code=c.responseCode) {
                 200 -> return block(c)
                 301,302,303,307,308 -> address=URL(address,c.getHeaderField("Location"))
@@ -70,28 +79,65 @@ suspend fun checkLatest()=withContext(Dispatchers.IO){
     github(latest){c->c.inputStream.bufferedReader().use { parseRelease(it.readText(),BuildConfig.VERSION_CODE) }}
 }
 
+internal fun hashOf(file: File): String {
+    val hash = MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val b=ByteArray(65536)
+        while(true){
+            val n=input.read(b)
+            if(n<0) break
+            hash.update(b,0,n)
+        }
+    }
+    return hash.digest().joinToString("") { "%02x".format(it) }
+}
+
+// A permission screen can recreate the activity. Reuse only the verified, matching download.
+suspend fun cachedUpdate(context: Context, release: Release):File? = withContext(Dispatchers.IO) {
+    val apk=File(context.cacheDir,"updates/Band.apk")
+    if(!apk.isFile || apk.length()!=release.size || hashOf(apk)!=release.digest) return@withContext null
+    verifyPackage(context,apk,release)
+    apk
+}
+
+internal fun transfer(release:Release,tmp:File,fetch:(String, File)->Unit){
+    val routes=release.downloadUrls
+    for((i,url) in routes.withIndex()){
+        try {
+            fetch(url,tmp)
+            if(tmp.length()!=release.size || hashOf(tmp)!=release.digest)
+                throw IOException("安装包校验失败，请重新下载")
+            return
+        } catch(e:IOException){
+            tmp.delete()
+            if (i==routes.lastIndex) throw e
+        }
+    }
+}
+
 suspend fun download(context: Context,release: Release,progress:(Int)->Unit)=withContext(Dispatchers.IO){
     val folder=File(context.cacheDir,"updates").apply { mkdirs() }
-    val tmp=File(folder,"download.part")
+    val tmp=File.createTempFile("download-", ".part",folder)
     val apk=File(folder,"Band.apk")
     try {
-        val hash=MessageDigest.getInstance("SHA-256")
-        github(release.url){c->
-            c.inputStream.use { input -> tmp.outputStream().buffered().use { out ->
-                val b=ByteArray(65536)
-                var total=0L
-                while(true){
-                    val length=input.read(b)
-                    if(length<0) break
-                    hash.update(b,0,length)
-                    out.write(b,0,length)
-                    total+=length
-                    if(release.size>0) progress((total*100/release.size).toInt())
-                }
-            }}
+        transfer(release,tmp){url,target->
+            ensureActive()
+            progress(0)
+            github(url){c->
+                c.inputStream.use { input -> target.outputStream().buffered().use { out ->
+                    val b=ByteArray(65536)
+                    var total=0L
+                    while(true){
+                        ensureActive()
+                        val length=input.read(b)
+                        if(length<0) break
+                        out.write(b,0,length)
+                        total+=length
+                        if(release.size>0) progress((total*100/release.size).toInt())
+                    }
+                }}
+            }
         }
-        val digest=hash.digest().joinToString("") { "%02x".format(it) }
-        if(tmp.length()!=release.size || digest!=release.digest) throw IOException("安装包校验失败，请重新下载")
         if(!tmp.renameTo(apk)) throw IOException("无法写入安装包")
         verifyPackage(context,apk,release)
         apk

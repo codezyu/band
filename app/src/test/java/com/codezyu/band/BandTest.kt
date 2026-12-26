@@ -3,6 +3,10 @@ package com.codezyu.band
 import com.codezyu.band.ble.*
 import com.codezyu.band.data.Snapshot
 import com.codezyu.band.update.parseRelease
+import com.codezyu.band.update.transfer
+import com.codezyu.band.update.hashOf
+import com.codezyu.band.update.Release
+import java.io.File
 import com.codezyu.band.wire.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -76,10 +80,39 @@ class BandTest {
         val update=parseRelease(payload,10209)!!
         assertEquals(10210,update.code)
         assertEquals("example",update.digest)
+        assertEquals(listOf(update.url),update.downloadUrls)
+        val withId=parseRelease(payload.replace("\"size\":83","\"size\":83,\"id\":521"),10209)!!
+        assertEquals(listOf("https://api.github.com/repos/codezyu/band/releases/assets/521",update.url), withId.downloadUrls)
         assertNull(parseRelease(payload,10210))
         assertNull(parseRelease(payload,20100))
         assertNull(parseRelease(payload.replaceFirst("{","{\"prerelease\":true,"),10000))
         assertThrows(IOException::class.java){parseRelease(payload.replace("codezyu","other"),0)}
+    }
+    @Test fun preferGitHubAssetApiAndRetryFailedDownload(){
+        val file=File.createTempFile("band-update","tmp")
+        try {
+            file.writeText("apk")
+            val release=Release("1.2.3",10203,"https://github.com/codezyu/band/releases/download/v1.2.3/Band-v1.2.3.apk",3,hashOf(file),"",123)
+            val attempts=mutableListOf<String>()
+            transfer(release,file) { source,target->
+                attempts+=source
+                if(source!=release.url){
+                    target.writeText("partial")
+                    throw java.net.SocketException("Connection reset")
+                }
+                assertFalse(target.exists())
+                target.writeText("apk")
+            }
+            assertEquals(release.downloadUrls,attempts)
+            assertEquals("apk",file.readText())
+            attempts.clear()
+            transfer(release,file){src,out->attempts+=src;out.writeText("apk")}
+            assertEquals(listOf(release.downloadUrls.first()),attempts)
+            assertThrows(IOException::class.java){
+                transfer(release,file){_,out->out.writeText("abc")}
+            }
+            assertFalse(file.exists())
+        }finally {file.delete()}
     }
     @Test fun ambiguousSleepIsNotSharedAsExact(){
         val record=Snapshot.read("""{"days":[{"start":86400,"metrics":{"steps":0},"nights":3600,"nap":0}],"sessions":[{"start":84000,"end":87600,"recorded":3600,"awake":0,"unspecified":3600,"nap":false,"phases":[[84000,87600,0,0]]}],"points":[]}""")
