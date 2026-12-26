@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
       - name: Prepare Android tools
         run: |
@@ -52,7 +53,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          script: ./gradlew --offline --console=plain :app:connectedDebugAndroidTest
+          script: ./gradlew --console=plain :app:connectedDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
