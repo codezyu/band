@@ -90,7 +90,13 @@ class ProtocolTest {
         }
         val health=store.load(day,2)
         assertEquals(160L,health.mainSleep?.exactMinutes)
-        assertEquals(75,health.day.metrics["steps"])
+        // The timestamped page belongs to yesterday. FitnessTotals is a snapshot of today.
+        assertEquals(42,health.day.metrics["steps"])
+        val today=store.load(localDay(store.lastSync/1000),1)
+        assertEquals(75,today.day.metrics["steps"])
+        assertNull(today.day.metrics["spo2"])
+        assertNull(today.day.metrics["energy"])
+        assertNull(today.day.metrics["distance"])
         assertEquals(98,health.day.metrics["spo2"])
         assertEquals(71,health.day.metrics["hr"])
         assertEquals(57,health.day.metrics["rest"])

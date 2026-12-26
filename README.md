@@ -2,7 +2,7 @@
 
 为华为手环 8 开发的独立 Android 客户端。Kotlin 和 Jetpack Compose 负责界面、蓝牙与设备交互，Rust 负责活动记录解码、跨日睡眠统计与 SQLite 存储。适用于 Android 8.0 及以上的 ARM64 手机，另含 x86_64 模拟器版本的原生库。
 
-[下载最新正式版](https://github.com/codezyu/band/releases/latest) · [本地只读接口](docs/health-provider.md) · [来源与许可](NOTICE.md)
+[下载最新正式版](https://github.com/codezyu/band/releases/latest) · [本地只读接口](docs/health-provider.md) · [验收记录与实测说明](docs/validation.md) · [来源与许可](NOTICE.md)
 
 ## 首次连接
 

@@ -25,6 +25,18 @@ and requests from that release. Rust record mappings follow FitnessData, GetSlee
 HuaweiSampleProvider, HuaweiTruSleepParser and HuaweiTrueSleepSequenceDataParser. The user interface,
 on-device store, interval merging, export flow and release client are specific to Band.
 
+Additional source credits from the same release, including the utility methods combined in GB.java and the ported flows
+
+- CheckSums — Copyright (C) 2015-2025 Andreas Shimokawa, Carsten Pfeiffer, Damien Gaignon, Daniele Gobbetti, José Rebelo, Petr Vaněk, vappster
+- HuaweiUtil — Copyright (C) 2024 Damien Gaignon, José Rebelo
+- HuaweiTruSleepParser, HuaweiFileDownloadManager — Copyright (C) 2024 Martin.JM
+- HuaweiSampleProvider, GetSleepDataRequest, GetStepDataRequest, AsynchronousResponse — Copyright (C) 2024 Damien Gaignon, Martin.JM
+- HuaweiSupportProvider — Copyright (C) 2024 Damien Gaignon, Martin.JM, Vitalii Tomin
+- HuaweiUploadManager, HuaweiFwHelper, HuaweiWatchfaceManager — Copyright (C) 2024 Vitalii Tomin
+- HuaweiDataSyncFindDevice — Copyright (C) 2025 Me7c7
+
+Adapted upstream protocol fixtures in app/src/test retain their individual copyright notices.
+
 ## Other software
 
 Gradle wrapper, AndroidX, Jetpack Compose, Kotlin and Material icons are distributed under

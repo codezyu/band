@@ -156,8 +156,10 @@ suspend fun Session.fetchHealth(store:HealthStore):List<String>{
     if (supports(7,3)) part("今日汇总") {
         val sums=ask(FitnessData.FitnessTotals.Request(params)) as FitnessData.FitnessTotals.Response
         val totals=JSONArray()
-        for((k,v) in listOf("steps" to sums.totalSteps,"energy" to sums.totalCalories,"distance" to sums.totalDistance)){
-            if(v>=0) totals.put(JSONArray().put(end).put("total_$k").put(v))
+        val groups=sums.tlv.getObject(0x81).getObjects(0x83)
+        val fields=listOf(Triple(5,"steps",sums.totalSteps),Triple(6,"energy",sums.totalCalories),Triple(7,"distance",sums.totalDistance))
+        for((tag,k,v) in fields){
+            if(v>=0 && groups.any { it.contains(tag) }) totals.put(JSONArray().put(end).put("total_$k").put(v))
         }
         store.ingest(JSONObject().put("points",totals))
     }
