@@ -17,7 +17,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.codezyu.band.*
 import com.codezyu.band.ble.*
-import kotlinx.coroutines.launch
 import java.time.LocalTime
 
 @Composable private fun PickTime(time:LocalTime,label:String,change:(LocalTime)->Unit) {
@@ -51,7 +50,6 @@ private fun description(key:Setting,value:SettingValue?):String{
 }
 
 @Composable fun Controls(band:Band,s:BandState,monitor:Boolean){
-    val scope=rememberCoroutineScope()
     var editing by remember {mutableStateOf<Setting?>(null)}
     Status(s)
     val health=listOf(Setting.SLEEP,Setting.HEART,Setting.REALTIME,Setting.SPO,Setting.STRESS,Setting.HIGH,Setting.LOW,Setting.OXYGEN)
@@ -60,15 +58,19 @@ private fun description(key:Setting,value:SettingValue?):String{
     CardBox(padding=0){
         list.forEachIndexed { i,k->
             val supported=s.has(k)
+            val pending=s.edits.latest(k)
+            val failure=s.edits.failures[k.label]
             if(i>0)DividerLine()
             LineItem(k.label,when{
                 s.features.isEmpty() -> "请先同步，读取手环支持的功能"
                 !supported -> "当前固件未报告支持"
+                pending!=null -> description(k,pending.value)+if(s.edits.active==pending) " · 正在写入" else " · 等待写入"
+                failure!=null -> "未确认 · $failure"
                 else -> description(k,s.controls[k])
-            },enabled=supported && !s.busy,click=if(supported){{editing=k}}else null)
+            },enabled=supported,click=if(supported){{editing=k}}else null)
         }
     }
-    Caption("这里显示 Band 最近一次成功发送的设置。手环端的改动可能无法自动读回。")
+    Caption("保存后可离开页面，设置会依次写入。手环端的改动可能无法自动读回。")
     if(!monitor){
         Section("在手环上设置")
         CardBox(padding=0){
@@ -82,7 +84,7 @@ private fun description(key:Setting,value:SettingValue?):String{
         Caption("科学睡眠的分期取决于固件。实时心率模式会增加手环耗电。异常提醒阈值按个人需要设置，不用于诊断。")
     }
     editing?.let { key->
-        val old=s.controls[key]
+        val old=s.edits.latest(key)?.value ?: s.controls[key]
         var v by remember(key) {mutableStateOf(old ?: if(key==Setting.DND) SettingValue(true,0,LocalTime.of(22,0),LocalTime.of(7,0)) else SettingValue(true,defaults[key]?:0))}
         AlertDialog(onDismissRequest={editing=null},title={Text(key.label)},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -104,7 +106,7 @@ private fun description(key:Setting,value:SettingValue?):String{
                 if(key==Setting.DND) Caption("写入后会替换手环上的第一条勿扰时段。")
                 if(key==Setting.REALTIME) Caption("更密集的测量可能缩短手环续航。")
             }
-        },confirmButton={TextButton({editing=null;scope.launch { band.write(key,v) }}){ Text("写入手环") }},
+        },confirmButton={TextButton({editing=null;band.enqueue(DeviceEdit.Write(key,v))}){ Text("保存并写入") }},
             dismissButton={TextButton({editing=null}){Text("取消")}})
     }
 }
@@ -117,7 +119,6 @@ private fun repeats(mask:Int)=when(mask){
     else -> days.filterIndexed { i,_->mask and (1 shl i)!=0 }.joinToString("、",prefix="周")
 }
 @Composable fun AlarmPage(band:Band,s:BandState) {
-    val scope=rememberCoroutineScope()
     var editing by remember {mutableStateOf<AlarmSlot?>(null)}
     var remove by remember {mutableStateOf<AlarmSlot?>(null)}
     Status(s)
@@ -125,7 +126,8 @@ private fun repeats(mask:Int)=when(mask){
         Caption("此固件没有报告普通闹钟设置能力。")
         return
     }
-    Primary("从手环读取闹钟",!s.busy,Icons.Rounded.Sync){scope.launch { band.refreshAlarms() }}
+    val ready=!s.edits.alarmsBusy
+    Primary("从手环读取闹钟",ready,Icons.Rounded.Sync){band.enqueue(DeviceEdit.ReadAlarms)}
     val list=s.alarms
     if(list==null){
         Caption("先读取已保存的闹钟，再进行调整。手环上的智能闹钟会保留。")
@@ -136,19 +138,19 @@ private fun repeats(mask:Int)=when(mask){
     for(a in list){
         CardBox{
             Row(verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f).clickable(enabled=!s.busy){ editing=a }) {
+                Column(Modifier.weight(1f).clickable(enabled=ready){ editing=a }) {
                     Text(clock(a.time),color=ink,fontWeight=FontWeight.Bold,fontSize=30.sp)
                     Caption(a.name+" · "+repeats(a.repeat))
                 }
-                Switch(a.enabled,{on->scope.launch{band.changeAlarm(a,a.copy(enabled=on))}},enabled=!s.busy)
+                Switch(a.enabled,{on->band.enqueue(DeviceEdit.Alarm(a,a.copy(enabled=on)))},enabled=ready)
             }
             Row{
-                TextButton({editing=a},enabled=!s.busy){Text("修改")}
-                TextButton({remove=a},enabled=!s.busy){Text("删除",color=scheme.error)}
+                TextButton({editing=a},enabled=ready){Text("修改")}
+                TextButton({remove=a},enabled=ready){Text("删除",color=scheme.error)}
             }
         }
     }
-    if(list.size<5)OutlinedButton({editing=AlarmSlot(0,LocalTime.of(7,0),0,"闹钟",true)},Modifier.fillMaxWidth(),enabled=!s.busy){Text("添加闹钟")}
+    if(list.size<5)OutlinedButton({editing=AlarmSlot(0,LocalTime.of(7,0),0,"闹钟",true)},Modifier.fillMaxWidth(),enabled=ready){Text("添加闹钟")}
     editing?.let { original->
         var a by remember(original){ mutableStateOf(original) }
         AlertDialog(onDismissRequest={editing=null},title={Text(if(a.id==0)"新闹钟" else "修改闹钟")},text={
@@ -164,14 +166,13 @@ private fun repeats(mask:Int)=when(mask){
                     }
                 }
             }
-        },confirmButton={TextButton({editing=null;scope.launch { band.changeAlarm(original.takeIf {it.id!=0},a.copy(name=a.name.ifBlank{"闹钟"})) }}){Text("保存到手环")}},
+        },confirmButton={TextButton({editing=null;band.enqueue(DeviceEdit.Alarm(original.takeIf {it.id!=0},a.copy(name=a.name.ifBlank{"闹钟"})))}){Text("保存到手环")}},
             dismissButton={TextButton({editing=null}){Text("取消")}})
     }
-    remove?.let { a->Confirmation("删除闹钟？",clock(a.time)+" · "+a.name,"删除",{remove=null}){scope.launch{band.changeAlarm(a,null)}} }
+    remove?.let { a->Confirmation("删除闹钟？",clock(a.time)+" · "+a.name,"删除",{remove=null}){band.enqueue(DeviceEdit.Alarm(a,null))} }
 }
 
 @Composable fun FacesPage(band:Band,s:BandState){
-    val scope=rememberCoroutineScope()
     var pending by remember {mutableStateOf<Uri?>(null)}
     var remove by remember {mutableStateOf<Face?>(null)}
     val choose=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){pending=it}
@@ -180,8 +181,9 @@ private fun repeats(mask:Int)=when(mask){
         Caption("本次同步没有检测到可管理的表盘服务。")
         return
     }
-    Primary("从手环读取表盘",!s.busy,Icons.Rounded.Refresh){scope.launch {band.refreshFaces()}}
-    OutlinedButton({choose.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=!s.busy){Text("安装本地 .hwt 表盘")}
+    val ready=!s.edits.facesBusy
+    Primary("从手环读取表盘",ready,Icons.Rounded.Refresh){band.enqueue(DeviceEdit.ReadFaces)}
+    OutlinedButton({choose.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=ready){Text("安装本地 .hwt 表盘")}
     Caption("请选择适用于华为手环 8 的表盘包。传输时请保持手环在手机附近。")
     s.faces?.let { list->
         Section("已安装表盘","${list.size} 个")
@@ -191,13 +193,13 @@ private fun repeats(mask:Int)=when(mask){
                 if(i>0)DividerLine()
                 LineItem(f.name,f.version+(if(f.factory)" · 预置" else ""),tail={
                     if(f.current) Caption("当前使用",color=accent) else {
-                        TextButton({scope.launch {band.face(f,false)}},enabled=!s.busy){Text("使用")}
-                        if(!f.factory)IconButton({remove=f},enabled=!s.busy){Icon(Icons.Rounded.DeleteOutline,"删除表盘",tint=scheme.error)}
+                        TextButton({band.enqueue(DeviceEdit.ChangeFace(f,false))},enabled=ready){Text("使用")}
+                        if(!f.factory)IconButton({remove=f},enabled=ready){Icon(Icons.Rounded.DeleteOutline,"删除表盘",tint=scheme.error)}
                     }
                 })
             }
         }
     }
-    remove?.let { f->Confirmation("删除表盘？",f.name,"删除",{ remove=null }){ scope.launch{band.face(f,true)} } }
-    pending?.let { uri->Confirmation("安装表盘？","请确认文件来自可信来源且适配华为手环 8。","开始传输",{pending=null}){scope.launch{band.install(uri)}} }
+    remove?.let { f->Confirmation("删除表盘？",f.name,"删除",{ remove=null }){ band.enqueue(DeviceEdit.ChangeFace(f,true)) } }
+    pending?.let { uri->Confirmation("安装表盘？","请确认文件来自可信来源且适配华为手环 8。","开始传输",{pending=null}){band.queueInstall(uri)} }
 }

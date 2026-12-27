@@ -108,8 +108,8 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                         if(day!=LocalDate.now())TextButton({dayNumber=LocalDate.now().toEpochDay()}){Text("今天")}
                         if(s.address!=null) {
                             if(s.power!=null)Caption("${s.power}%  ")
-                            IconButton({connect(false)},Modifier.size(42.dp).background(scheme.surface,CircleShape),enabled=!s.busy){
-                                if(s.busy) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                            IconButton({connect(false)},Modifier.size(42.dp).background(scheme.surface,CircleShape),enabled=!s.occupied){
+                                if(s.occupied) CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
                                 else Icon(Icons.Rounded.Sync,"立即同步",tint=accent)
                             }
                         }else IconButton({go(Page.PAIR)},Modifier.size(42.dp).background(scheme.surface,CircleShape)){

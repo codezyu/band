@@ -2,6 +2,8 @@ package com.codezyu.band
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -44,14 +46,16 @@ data class BandState(
     val message:String="", val failed:Boolean=false, val found:List<Peripheral> = emptyList(),
     val features:Set<Int> = emptySet(),val find:Boolean=false,
     val controls:Map<Setting,SettingValue> = emptyMap(),
+    val edits:DeviceEdits=DeviceEdits(),
     val alarms:List<AlarmSlot>?=null, val faces:List<Face>?=null,
     val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0
 ){
+    val occupied get()=busy || edits.pending.isNotEmpty()
     fun has(service:Int,cmd:Int)=features.contains(service*256+cmd)
     fun has(key:Setting)=has(key.service,key.command)
 }
 
-class Band(private val app:Context){
+class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWorker.schedule(app)}){
     private val prefs=app.getSharedPreferences("preferences",Context.MODE_PRIVATE)
     private val pair=app.getSharedPreferences("device",Context.MODE_PRIVATE)
     val store=HealthStore(app)
@@ -59,11 +63,15 @@ class Band(private val app:Context){
     private val lock=Mutex()
     private val current=MutableStateFlow(readState())
     val state=current.asStateFlow()
+    init {
+        if (state.value.edits.pending.isNotEmpty()) wakeEdits()
+    }
     private fun readState()=BandState(
         address=pair.getString("address",null), name=pair.getString("name",null) ?: "HUAWEI Band 8",
         power=pair.getInt("power",-1).takeIf { it>=0 }, firmware=pair.getString("firmware",null),
         synced=store.lastSync,features=pair.getStringSet("features",null).orEmpty().map { it.toInt() }.toSet(),
         find=pair.getBoolean("find",false),
+        edits=DeviceEdits.decode(pair.getString("edits",null)),
         controls=Setting.entries.mapNotNull { key -> pair.getString(key.name,null)?.let { key to SettingValue.parse(it) } }.toMap(),
         period=prefs.getInt("period",2),onOpen=prefs.getBoolean("open",true),goal=prefs.getInt("goal",480)
     )
@@ -84,7 +92,7 @@ class Band(private val app:Context){
             PeriodicWorkRequestBuilder<SyncWorker>(s.period.toLong(),TimeUnit.HOURS)
                 .setInitialDelay(s.period.toLong(),TimeUnit.HOURS).build())
     }
-    fun needsRefresh()=state.value.let { it.address!=null && !it.busy && System.currentTimeMillis()-it.synced>15*60_000 }
+    fun needsRefresh()=state.value.let { it.address!=null && !it.occupied && System.currentTimeMillis()-it.synced>15*60_000 }
 
     suspend fun scan(){
         current.update {it.copy(scanning=true,found=emptyList(),message="正在寻找华为手环 8…",failed=false)}
@@ -105,9 +113,10 @@ class Band(private val app:Context){
         return PairIdentity(address,client,androidId,pair.getString("key",null)?.let(GB::hexStringToByteArray))
     }
 
-    private suspend fun perform(chosen:Peripheral?=null, action:suspend Session.()->String) = withContext(Dispatchers.IO) {
+    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, action:suspend Session.()->String) = withContext(Dispatchers.IO) {
         val address=chosen?.address ?: state.value.address ?: return@withContext
-        if(!lock.tryLock()) return@withContext
+        // User changes wait for an existing health sync, even if their screen has gone away.
+        if(editing) lock.lock() else if(!lock.tryLock()) return@withContext
         current.update {it.copy(busy=true,failed=false,message="正在连接手环…",found=emptyList())}
         try {
             val id=identity(address)
@@ -129,6 +138,7 @@ class Band(private val app:Context){
             }
             feedback(message)
         } catch(e:CancellationException) {
+            if(editing) resetActive()
             report("已停止本次连接")
             throw e
         } catch(e:Exception) {
@@ -136,8 +146,10 @@ class Band(private val app:Context){
                 e is SecurityException -> "请在系统设置中允许访问附近设备"
                 e is IOException && (e is BandError || e.message?.any { it.code>255 }==true) -> e.message!!
                 !state.value.connected -> "配对验证失败。请确认设备未被其他应用占用，并在手环端确认连接。"
+                editing -> "连接中断，手环未确认操作"
                 else -> "读取失败，${state.value.message}。已保留本地记录。"
             }
+            if(editing) completeEdit(text)
             feedback(text,true)
         } finally {
             current.update {it.copy(busy=false,connected=false)}
@@ -149,20 +161,88 @@ class Band(private val app:Context){
         val missing=fetchHealth(store)
         if(missing.isEmpty()) "同步完成 · 已断开以节省电量" else "部分完成，未读取${missing.joinToString("、")}"
     }
-    suspend fun write(key:Setting,v:SettingValue)=perform {
-        report("正在设置${key.label}")
-        val calibration=store.calibration?.let(HuaweiStressParser::stressDataFromJsonStr)
-        setting(key,v,calibration)
-        pair.edit().putString(key.name,v.encode()).apply()
-        current.update {it.copy(controls=it.controls+(key to v))}
-        "已设置${key.label}"
+    @Synchronized fun enqueue(edit:DeviceEdit) {
+        val old=current.value
+        if(old.address==null) return
+        val next=old.edits.enqueue(edit)
+        pair.edit().putString("edits",next.encode()).apply()
+        current.update { it.copy(edits=next,failed=false) }
+        if(old.edits.pending.isEmpty()) wakeEdits()
     }
-    suspend fun refreshAlarms()=perform {
-        val list=alarms()
-        current.update {it.copy(alarms=list)}
-        "已读取闹钟"
+
+    @Synchronized private fun beginEdit():DeviceEdit? {
+        val head=current.value.edits.pending.firstOrNull() ?: return null
+        val started=current.value.edits.copy(running=true)
+        if(started.needsReceipt) pair.edit().putString("edits",started.encode()).apply()
+        current.update { it.copy(edits=started,message="正在处理：${head.label}") }
+        return head
     }
-    suspend fun changeAlarm(before:AlarmSlot?,after:AlarmSlot?)=perform {
+
+    @Synchronized private fun resetActive() {
+        val queue=current.value.edits
+        if(queue.needsReceipt) completeEdit("操作中断，请重新读取手环确认")
+        else {
+            val recovered=queue.recovered()
+            pair.edit().putString("edits",recovered.encode()).apply()
+            current.update { it.copy(edits=recovered) }
+        }
+    }
+
+    @Synchronized private fun completeEdit(error:String?) {
+        val queue=current.value.edits
+        val head=queue.pending.firstOrNull() ?: return
+        val next=queue.finished(error)
+        val confirmed=(head as? DeviceEdit.Write)?.takeIf { error==null }
+        pair.edit().apply {
+            putString("edits",next.encode())
+            if(confirmed!=null) putString(confirmed.key.name,confirmed.value.encode())
+        }.apply()
+        current.update { state ->
+            state.copy(edits=next,controls=if(confirmed==null) state.controls
+                else state.controls+(confirmed.key to confirmed.value))
+        }
+        if(head is DeviceEdit.Install) runCatching {
+            app.contentResolver.releasePersistableUriPermission(Uri.parse(head.uri),Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    internal suspend fun applyPending() {
+        while(state.value.address!=null && state.value.edits.pending.isNotEmpty()) {
+            perform(editing=true) { sendPending(this) }
+        }
+    }
+
+    internal suspend fun sendPending(session:Session):String {
+        var message="手环设置已更新"
+        while(true) {
+            val edit=beginEdit() ?: return message
+            message=with(session) {
+                when(edit) {
+                    is DeviceEdit.Write -> {
+                        val calibration=store.calibration?.let(HuaweiStressParser::stressDataFromJsonStr)
+                        setting(edit.key,edit.value,calibration)
+                        "已设置${edit.label}"
+                    }
+                    DeviceEdit.ReadAlarms -> {
+                        val list=alarms()
+                        current.update { it.copy(alarms=list) }
+                        "已读取闹钟"
+                    }
+                    is DeviceEdit.Alarm -> changeAlarm(edit.before,edit.after)
+                    DeviceEdit.ReadFaces -> {
+                        val list=faces()
+                        current.update { it.copy(faces=list) }
+                        "已读取表盘"
+                    }
+                    is DeviceEdit.ChangeFace -> applyFace(edit.face,edit.delete)
+                    is DeviceEdit.Install -> install(Uri.parse(edit.uri))
+                }
+            }
+            completeEdit(null)
+        }
+    }
+
+    private suspend fun Session.changeAlarm(before:AlarmSlot?,after:AlarmSlot?):String {
         val fresh=alarms()
         val id=before?.id ?: (1..5).firstOrNull { n->fresh.none { it.id==n } } ?: throw BandError("手环闹钟已满")
         if(before!=null && before !in fresh) {
@@ -173,7 +253,9 @@ class Band(private val app:Context){
         writeAlarms(next.sortedBy { it.id })
         val confirmed=alarms()
         current.update {it.copy(alarms=confirmed)}
-        if(confirmed.none {it.id==id} != (after==null)) "已刷新，请核对手环上的闹钟" else "闹钟已同步"
+        val actual=confirmed.firstOrNull { it.id==id }
+        if(actual!=after?.copy(id=id)) throw BandError("已刷新，请核对手环上的闹钟")
+        return "闹钟已同步"
     }
     suspend fun findBand()=perform {
         report("正在查找手环")
@@ -182,29 +264,29 @@ class Band(private val app:Context){
         find(false)
         "查找结束"
     }
-    suspend fun refreshFaces()=perform {
-        val list=faces()
-        current.update {it.copy(faces=list)}
-        "已读取表盘"
-    }
-    suspend fun face(face:Face,delete:Boolean)=perform {
+    private suspend fun Session.applyFace(face:Face,delete:Boolean):String {
         report(if(delete) "正在删除表盘" else "正在切换表盘")
         selectFace(face,delete)
         val list=faces()
         current.update {it.copy(faces=list)}
         val target=list.firstOrNull { it.name==face.name }
-        if(if(delete) target==null else target?.current==true) "表盘已更新" else "手环尚未确认，请稍后刷新"
+        if(if(delete) target!=null else target?.current!=true) throw BandError("手环尚未确认，请稍后刷新")
+        return "表盘已更新"
     }
-    suspend fun install(uri:android.net.Uri)=perform {
+    fun queueInstall(uri:Uri) {
+        runCatching { app.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        enqueue(DeviceEdit.Install(uri.toString()))
+    }
+    private suspend fun Session.install(uri:Uri):String {
         report("正在检查本地表盘")
         val input=app.contentResolver.openInputStream(uri) ?: throw BandError("无法读取表盘")
         installFace(input.use(::watchfaceBytes))
         val list=faces()
         current.update {it.copy(faces=list)}
-        "已安装表盘"
+        return "已安装表盘"
     }
-    fun forget(){
-        if(current.value.busy) return
+    @Synchronized fun forget(){
+        if(current.value.occupied) return
         pair.edit().clear().apply()
         store.calibration=null
         current.value=readState()

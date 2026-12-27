@@ -35,13 +35,25 @@ enum class Page(val title:String) {
 }
 
 @Composable fun Status(s:BandState){
-    if(s.message.isNotEmpty() || s.busy){
+    val waiting=s.edits.pending.size
+    val errors=s.edits.failures
+    val message=when {
+        waiting>0 -> {
+            val status=if(s.busy)s.message else "已排队，等待连接手环"
+            "$status · 待确认 $waiting 项。可离开页面。"
+        }
+        s.failed || s.busy -> s.message
+        errors.isNotEmpty() -> errors.entries.joinToString("\n") { "${it.key}未确认：${it.value}" }
+        else -> s.message
+    }
+    val failed=waiting==0 && !s.busy && (s.failed || errors.isNotEmpty())
+    if(message.isNotEmpty() || s.busy){
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if(s.failed)scheme.errorContainer else scheme.surface)
+            .background(if(failed)scheme.errorContainer else scheme.surface)
             .padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            if (s.busy || s.scanning) CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp)
-            else Icon(if(s.failed)Icons.Rounded.ErrorOutline else Icons.Rounded.Info,null,Modifier.size(18.dp),if(s.failed)scheme.onErrorContainer else accent)
-            Caption(s.message,color=if(s.failed)scheme.onErrorContainer else ink)
+            if (s.occupied || s.scanning) CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp)
+            else Icon(if(failed)Icons.Rounded.ErrorOutline else Icons.Rounded.Info,null,Modifier.size(18.dp),if(failed)scheme.onErrorContainer else accent)
+            Caption(message,color=if(failed)scheme.onErrorContainer else ink)
         }
     }
 }
@@ -67,7 +79,7 @@ enum class Page(val title:String) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Primary(if(s.busy)"正在通信…" else "立即同步",!s.busy,Icons.Rounded.Sync,sync)
+            Primary(if(s.occupied)"正在通信…" else "立即同步",!s.occupied,Icons.Rounded.Sync,sync)
         }
     }
     Status(s)
@@ -83,7 +95,7 @@ enum class Page(val title:String) {
             LineItem("表盘",icon=Icons.Rounded.WatchLater,color=tint(Mint),click={go(Page.FACES)})
             if(s.find){
                 DividerLine()
-                LineItem("查找手环","让手环振动约 5 秒",Icons.Rounded.Vibration,enabled=!s.busy,click={scope.launch { band.findBand() }})
+                LineItem("查找手环","让手环振动约 5 秒",Icons.Rounded.Vibration,enabled=!s.occupied,click={scope.launch { band.findBand() }})
             }
         }
     }
@@ -98,7 +110,7 @@ enum class Page(val title:String) {
         LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
     }
     if(s.address!=null){
-        TextButton({confirmForget=true},enabled=!s.busy,modifier=Modifier.fillMaxWidth()){Text("移除本机配对",color=scheme.error)}
+        TextButton({confirmForget=true},enabled=!s.occupied,modifier=Modifier.fillMaxWidth()){Text("移除本机配对",color=scheme.error)}
     }
     if(confirmForget) Confirmation("移除本机配对？","将删除本机的连接凭据，保留健康记录。此操作不会重置手环。重新连接时可能需要在手环端重新配对。","移除",{confirmForget=false}){band.forget()}
 }
