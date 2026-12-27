@@ -13,7 +13,6 @@ import com.codezyu.band.alerts.BandConnection
 import com.codezyu.band.ble.*
 import com.codezyu.band.data.HealthStore
 import com.codezyu.band.data.FaceLibrary
-import com.codezyu.band.data.SPECTRUM
 import com.codezyu.band.data.preview
 import com.codezyu.band.weather.WeatherSync
 import com.codezyu.band.wire.GB
@@ -192,6 +191,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             if(editing) completeEdit(text)
             feedback(text,true)
         } finally {
+            if(live?.unfinishedUpload==true) discard()
             current.update {it.copy(busy=false,holdingLink=false)}
         }
     } }
@@ -270,7 +270,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             state.copy(edits=next,controls=if(confirmed==null) state.controls
                 else state.controls+(confirmed.key to confirmed.value))
         }
-        if(head is DeviceEdit.Install && head.uri!=SPECTRUM) runCatching {
+        if(head is DeviceEdit.Install && Uri.parse(head.uri).scheme=="content") runCatching {
             app.contentResolver.releasePersistableUriPermission(Uri.parse(head.uri),Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -349,7 +349,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         return "表盘已更新"
     }
     fun queueInstall(uri:Uri) {
-        if(uri.toString()!=SPECTRUM) runCatching {
+        if(uri.scheme=="content") runCatching {
             app.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         enqueue(DeviceEdit.Install(uri.toString()))

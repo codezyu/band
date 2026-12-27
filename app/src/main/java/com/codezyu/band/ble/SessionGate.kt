@@ -22,6 +22,7 @@ internal class SessionGate<T:Any>(private val close:suspend (T)->Unit) {
     inner class Exchange internal constructor() {
         val live get()=current.value
         suspend fun acquire(open:suspend ()->T):T = live ?: open().also { current.value=it }
+        suspend fun discard() = drop()
     }
 
     private suspend fun drop() {
@@ -48,13 +49,16 @@ internal class SessionGate<T:Any>(private val close:suspend (T)->Unit) {
             var pause=3000L
             try {
                 while(currentCoroutineContext().isActive && enabled()){
+                    var owned:T?=null
                     try {
                         val session=io.withLock { Exchange().acquire(open) }
+                        owned=session
                         pause=3000L
                         connected(session)
                     } catch(e:CancellationException){ throw e }
                     catch(_:Exception){ /* Link failure. Release it before the next attempt. */ }
-                    finally { withContext(NonCancellable){ io.withLock { drop() } } }
+                    // An interrupted upload may already have released this link and opened another.
+                    finally { withContext(NonCancellable){ io.withLock { if(current.value===owned) drop() } } }
                     if(!enabled()) break
                     waiting()
                     withTimeoutOrNull(pause){ current.first { it!=null } }

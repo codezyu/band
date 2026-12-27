@@ -26,7 +26,6 @@ import com.codezyu.band.ble.*
 import com.codezyu.band.data.HealthProvider
 import com.codezyu.band.update.*
 import kotlinx.coroutines.*
-import java.io.File
 import java.time.LocalTime
 
 enum class Page(val title:String) {
@@ -110,7 +109,7 @@ enum class Page(val title:String) {
     Section("本机设置")
     CardBox(padding=0){
         if(s.address==null){
-            LineItem("表盘","预览光谱与本地表盘",Icons.Rounded.WatchLater,tint(Mint),click={go(Page.FACES)})
+            LineItem("表盘","内置表盘、照片背景与本地表盘",Icons.Rounded.WatchLater,tint(Mint),click={go(Page.FACES)})
             DividerLine()
         }
         LineItem("通知转发",connection.description,Icons.Rounded.NotificationsActive,tint(Color(0xFFD48325)),click={go(Page.FORWARD)})
@@ -123,7 +122,7 @@ enum class Page(val title:String) {
         DividerLine()
         LineItem("数据管理","导出、备份、恢复与只读授权",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
         DividerLine()
-        LineItem("应用更新","Band ${BuildConfig.VERSION_NAME}",Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
+        LineItem("应用更新",currentUpdate().summary,Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
         DividerLine()
         LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
     }
@@ -242,76 +241,56 @@ enum class Page(val title:String) {
     }
 }
 
+@Composable private fun currentUpdate():UpdateState {
+    val app=LocalContext.current.applicationContext
+    val update by remember(app){updates(app)}.collectAsStateWithLifecycle(UpdateState())
+    return update
+}
+
 @Composable fun UpdatePage(){
     val ctx=LocalContext.current
-    val scope=rememberCoroutineScope()
-    var latest by remember {mutableStateOf<Release?>(null)}
-    var apk by remember {mutableStateOf<File?>(null)}
-    var running by remember { mutableStateOf(false) }
-    var progress by remember { mutableIntStateOf(-1) }
-    var status by remember {mutableStateOf("")}
-    fun launch(source:DownloadSource?=null,block:suspend ()->Unit) {
-        scope.launch {
-            running=true
-            try { block() }
-            catch(e:CancellationException) { throw e }
-            catch(e:Exception) {
-                status=when {
-                    e is java.io.IOException && e.message?.any{it.code>255}==true -> e.message!!
-                    source==DownloadSource.ACCELERATED -> "加速下载失败"
-                    e is java.io.IOException -> "连接 GitHub 失败，请检查网络后重试。"
-                    else -> "无法完成更新，请检查安装权限后重试。"
-                }
-                if(source==DownloadSource.ACCELERATED) status+="，可改用 GitHub 原始下载。"
-            }
-            finally { running=false;progress=-1 }
-        }
-    }
-    fun fetch(release:Release,source:DownloadSource)=launch(source){
-        status=if(source==DownloadSource.ACCELERATED) "正在加速下载" else "正在从 GitHub 下载"
-        apk=download(ctx,release,source){progress=it}
-        status="安装包和签名校验通过"
-    }
+    val update=currentUpdate()
+    var installNote by remember(update){mutableStateOf("")}
     CardBox{
         Glyph(Icons.Rounded.SystemUpdateAlt,size=50)
         Spacer(Modifier.height(14.dp))
         Text("Band ${BuildConfig.VERSION_NAME}",color=ink,fontWeight=FontWeight.Bold,fontSize=24.sp)
         Caption("手动检查更新时访问 GitHub。仅在选择加速下载时使用第三方服务 $ACCELERATOR_HOST。更新请求不含手环信息或健康记录。",Modifier.padding(vertical=12.dp))
-        Primary("检查更新",!running,Icons.Rounded.Refresh){
-            launch{
-                latest=null;apk=null;status="正在查询 GitHub…"
-                latest=checkLatest()
-                apk=latest?.let { cachedUpdate(ctx,it) }
-                status=when{
-                    latest==null -> "当前已是最新版本"
-                    apk!=null -> "已下载，安装包和签名校验通过"
-                    else -> "发现新版本"
-                }
-            }
+        Primary("检查更新",!update.running,Icons.Rounded.Refresh){
+            installNote=""
+            enqueueUpdate(ctx)
         }
-        if(running && progress>=0) LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth().padding(top=14.dp))
-        if(status.isNotEmpty()) Caption(if(progress>=0)"$status $progress%" else status,Modifier.padding(top=12.dp),accent)
+        if(update.running){
+            val bar=Modifier.fillMaxWidth().padding(top=14.dp)
+            if(update.progress==null) LinearProgressIndicator(bar)
+            else LinearProgressIndicator(progress={update.progress/100f},modifier=bar)
+        }
+        val status=installNote.ifBlank { update.status }
+        if(status.isNotEmpty()) Caption(status,Modifier.padding(top=12.dp),accent)
+        if(update.running) Caption("可以离开此页，稍后回到「设备 → 应用更新」查看结果。",Modifier.padding(top=6.dp))
     }
-    latest?.let { r->
+    update.release?.let { r->
         CardBox{
             Text("Band ${r.version}   ·   ${"%.1f".format(r.size/1048576.0)} MB",fontWeight=FontWeight.Bold,color=ink)
             Spacer(Modifier.height(14.dp))
-            if(apk==null){
-                Primary("加速下载（$ACCELERATOR_HOST）",!running,Icons.Rounded.Bolt){
-                    fetch(r,DownloadSource.ACCELERATED)
+            if(update.apk==null){
+                Primary("加速下载（$ACCELERATOR_HOST）",!update.running,Icons.Rounded.Bolt){
+                    enqueueUpdate(ctx,r,DownloadSource.ACCELERATED)
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton({fetch(r,DownloadSource.GITHUB)},enabled=!running,
+                OutlinedButton({enqueueUpdate(ctx,r,DownloadSource.GITHUB)},enabled=!update.running,
                     modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(16.dp)){
                     Icon(Icons.Rounded.Download,null,Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("GitHub 原始下载",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
                 }
             }else{
-                Primary("安装更新",!running,Icons.Rounded.InstallMobile){
-                    launch{
-                        if(!ctx.packageManager.canRequestPackageInstalls()) status="允许 Band 安装应用后，请返回再次点击安装更新。"
-                        requestInstall(ctx,apk!!)
+                Primary("安装更新",!update.running,Icons.Rounded.InstallMobile){
+                    try {
+                        if(!ctx.packageManager.canRequestPackageInstalls()) installNote="允许 Band 安装应用后，请返回再次点击安装更新。"
+                        requestInstall(ctx,update.apk)
+                    }catch(e:Exception){
+                        installNote="无法安装更新，请检查安装权限后重试。"
                     }
                 }
             }

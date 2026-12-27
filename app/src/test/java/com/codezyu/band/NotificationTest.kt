@@ -110,6 +110,29 @@ class NotificationTest {
         }
     }
 
+    @Test fun discardingAStalledUploadDoesNotCloseTheReplacementConnection()=runBlocking {
+        val closed=mutableListOf<String>()
+        val gate=SessionGate<String> { closed.add(it) }
+        var enabled=true
+        var connections=0
+        withTimeout(2500) {
+            gate.maintain({enabled},{"original"},{}) { session->
+                if(++connections==1) {
+                    gate.access({true}) {
+                        assertEquals(session,live)
+                        discard()
+                        assertNull(live)
+                        acquire { "replacement" }
+                    }
+                } else {
+                    assertEquals("replacement",session)
+                    enabled=false
+                }
+            }
+        }
+        assertEquals(listOf("original","replacement"),closed)
+    }
+
     @Test fun radioLossReconnectsWithoutReplayingThePreviousAction()=runBlocking {
         val log=mutableListOf<String>()
         val gate=SessionGate<String> { log.add("close $it") }

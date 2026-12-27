@@ -11,7 +11,14 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal const val SPECTRUM="asset:Band-Spectrum.hwt"
+internal enum class BuiltInFace(val id:String,val title:String,val editable:Boolean) {
+    FRONTIER("Frontier","终末地",false),
+    LEOPARD("SnowLeopard","雪豹",true),
+    SUMMIT("Summit","日照金山",true);
+
+    val base get()="Band-$id"
+    val uri:Uri get()=Uri.parse("asset:$base.hwt")
+}
 
 internal data class FaceCover(val title:String,val image:Bitmap?,val screen:String?=null)
 
@@ -81,14 +88,19 @@ internal fun FacePackage.preview(fallback:String):FaceCover {
 }
 
 internal class FaceLibrary(private val app:Context) {
+    val photos=FacePhotos(app)
     private val titles=app.getSharedPreferences("face-titles",Context.MODE_PRIVATE)
     private val folder=File(app.noBackupFilesDir,"face-covers")
     private fun key(face:Face)=Uri.encode(face.name+"_"+face.version)
     private fun path(face:Face)=File(folder,key(face)+".png")
 
     fun read(uri:Uri):FacePackage {
-        val input=if(uri.toString()==SPECTRUM) app.assets.open("Band-Spectrum.hwt")
-            else app.contentResolver.openInputStream(uri) ?: throw BandError("无法读取表盘")
+        val builtin=BuiltInFace.entries.firstOrNull { it.uri==uri }
+        if(builtin!=null){
+            val pack=app.assets.open("${builtin.base}.hwt").use(::readFacePackage)
+            return if(builtin.editable)photos.applyTo(builtin,pack) else pack
+        }
+        val input=app.contentResolver.openInputStream(uri) ?: throw BandError("无法读取表盘")
         return input.use(::readFacePackage)
     }
 

@@ -190,8 +190,8 @@ public class FileUpload {
 
         @Override
         public void parseTlv() throws HuaweiPacket.ParseException {
-            this.bytesUploaded = this.tlv.getInteger(0x02);
-            this.nextchunkSize = this.tlv.getInteger(0x03);
+            this.bytesUploaded = this.tlv.getAsInteger(0x02, -1);
+            this.nextchunkSize = this.tlv.getAsInteger(0x03, -1);
         }
     }
 

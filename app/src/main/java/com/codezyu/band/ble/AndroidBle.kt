@@ -136,9 +136,13 @@ private class GattLink : BluetoothGattCallback(),BandLink {
             else { descriptor.value=payload;gatt.writeDescriptor(descriptor) }
         if(!ok || withTimeoutOrNull(8_000){subscribed.await()}==null) throw IOException("订阅手环数据失败")
     }
-    override suspend fun send(bytes:ByteArray,maxBlock:Int) {
+    override suspend fun send(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,false)
+    override suspend fun sendFile(bytes:ByteArray,maxBlock:Int)=write(bytes,maxBlock,true)
+    private suspend fun write(bytes:ByteArray,maxBlock:Int,file:Boolean) {
         val size=minOf(maxWrite,maxBlock).coerceAtLeast(1)
-        val mode=if(writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
+        // A long file burst can outrun the peripheral when Android only confirms local queuing.
+        val acknowledged=file && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE!=0
+        val mode=if(!acknowledged && writer.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE!=0)
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         for (i in bytes.indices step size) {
             val part=bytes.copyOfRange(i,minOf(i+size,bytes.size))

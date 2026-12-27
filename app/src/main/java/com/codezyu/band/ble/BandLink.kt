@@ -11,6 +11,7 @@ fun isBand8(name: String?) = name?.let {
 /** One transaction at a time. The channel may also contain unsolicited frames. */
 interface BandLink : AutoCloseable {
     suspend fun send(bytes: ByteArray, maxBlock: Int)
+    suspend fun sendFile(bytes:ByteArray,maxBlock:Int) = send(bytes,maxBlock)
     suspend fun read(): ByteArray
     suspend fun disconnect() = close()
     suspend fun awaitDisconnect():Unit = kotlinx.coroutines.awaitCancellation()

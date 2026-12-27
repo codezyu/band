@@ -3,6 +3,7 @@
 package com.codezyu.band.ble
 
 import com.codezyu.band.weather.Forecast
+import com.codezyu.band.wire.HuaweiConstants
 import com.codezyu.band.wire.HuaweiPacket
 import com.codezyu.band.wire.HuaweiTLV
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,7 +20,7 @@ private fun Session.weatherPacket(command:Int,fields:HuaweiTLV)=HuaweiPacket(par
 
 internal class WeatherSupport(private val basic:Int,private val extra:Int,private val extendedHourly:Boolean) {
     private val temperatures get()=basic and 8!=0
-    private val current get()=basic and 0x20!=0
+    val current get()=basic and 0x20!=0
     private val icons get()=extra and 4!=0
     val providesTemperature get()=temperatures || current
 
@@ -70,9 +71,15 @@ internal class WeatherSupport(private val basic:Int,private val extra:Int,privat
 
 internal suspend fun Session.sendWeather(data:Forecast,enabled:()->Boolean):String {
     if(!supports(WEATHER,1)) throw BandError("手环没有报告天气推送能力")
-    // Some firmware does not answer the start request. Continue to capability negotiation.
+    // 0F/09 is a preamble, not the temperature write. A silent or rejected preamble
+    // can still be followed by the device's own 0F/02 capability response.
     send(weatherPacket(9,HuaweiTLV().put(1,3.toByte())).serialize())
-    withTimeoutOrNull(1100){ receive(WEATHER,9) }
+    try {
+        withTimeoutOrNull(1100){ receive(WEATHER,9) }
+    } catch(e:CommandRejected) {
+        if(e.service!=WEATHER || e.command!=9 || e.status!=0x186a4) throw e
+    }
+    if(!enabled())return ""
     if(supports(WEATHER,5)) optional { ask(weatherPacket(5,HuaweiTLV().put(1,0.toByte())),1600) }
     suspend fun capability(command:Int)=ask(weatherPacket(command,HuaweiTLV().put(1)),3000).tlv.getAsInteger(1)
     val basic=capability(2)
@@ -80,10 +87,17 @@ internal suspend fun Session.sendWeather(data:Forecast,enabled:()->Boolean):Stri
     val fields=WeatherSupport(basic,extra,hasExtension(0xc0))
     if(!fields.providesTemperature) throw BandError("手环未报告支持温度显示")
     if(!enabled()) return ""
-    ask(weatherPacket(1,fields.now(data)),4000)
+    val receipt=ask(weatherPacket(1,fields.now(data)),4000)
+    val status=receipt.tlv?.getAsInteger(0x7f,-1)
+    val acknowledged=status==0 || status==HuaweiConstants.RESULT_SUCCESS_INT
+    val summary=when {
+        !acknowledged -> "天气已发送，手环未确认（0F/01）"
+        !fields.current -> "手环已接收高低温，未报告当前气温显示能力"
+        else -> "已更新手环天气"
+    }
     if(supports(WEATHER,8) && enabled()){
         val result=optional { ask(weatherPacket(8,fields.forecast(data)),4000) }
-        if(result==null) return "气温已更新，预报未确认"
+        if(result==null && acknowledged && fields.current) return "气温已更新，预报未确认"
     }
-    return "已更新手环天气"
+    return summary
 }

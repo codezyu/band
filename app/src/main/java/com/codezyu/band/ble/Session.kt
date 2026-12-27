@@ -61,6 +61,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
     var sleepFileV2=false
     var stressFileV2=false
     internal var watchfaceListMode:Byte?=null
+    internal var unfinishedUpload=false
     fun hasExtension(n:Int) = ((extensions.getOrNull(n/8)?.toInt() ?: 0) and (1 shl (n%8))) != 0
     var power: Int?=null
         private set
@@ -76,18 +77,23 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         while(pending.isEmpty()) pending.addAll(frames.accept(link.read()))
         return pending.removeFirst()
     }
+    internal suspend fun handleEvent(message:HuaweiPacket) {
+        when(message) {
+            is Watchface.WatchfaceConfirm.Response -> {
+                message.parseTlv()
+                send(Watchface.WatchfaceConfirm.Request(params,message.fileName).serialize())
+            }
+            is DeviceConfig.BatteryLevel.Response -> {
+                message.parseTlv()
+                power=message.level.toInt().takeIf { it in 0..100 }
+            }
+        }
+    }
     suspend fun receive(service:Int,command:Int,timeout:Long=9000):HuaweiPacket {
         val result=withTimeoutOrNull(timeout){
             var message=next()
             while(message.serviceId.toInt()!=service || message.commandId.toInt()!=command) {
-                if(message is Watchface.WatchfaceConfirm.Response){
-                    message.parseTlv()
-                    send(Watchface.WatchfaceConfirm.Request(params,message.fileName).serialize())
-                }
-                if(message is DeviceConfig.BatteryLevel.Response){
-                    message.parseTlv()
-                    power=message.level.toInt().takeIf { it in 0..100 }
-                }
+                handleEvent(message)
                 message=next()
             }
             message

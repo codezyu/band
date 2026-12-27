@@ -47,9 +47,11 @@ The optional forecast data comes from Open-Meteo (https://open-meteo.com/) under
 CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Band rounds temperatures
 and maps WMO codes to watch icons.
 
-The Spectrum watchface uses original artwork. Its offline build tool uses
+Frontier, Snow Leopard and Summit use original generated backgrounds and programmatically
+drawn icons and digits. Their offline build tool uses
 Huawei Watchface Editor by 404foundOwO (MIT, https://github.com/404foundOwO/huawei-watchface-editor)
-to package the design. The editor itself is not bundled in the application.
+to package the designs. The editor itself is not bundled in the application.
+The templates are unofficial and have no affiliation with the game or any publisher.
 
 ## Other software
 

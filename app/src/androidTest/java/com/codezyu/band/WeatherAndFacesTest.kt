@@ -2,7 +2,6 @@ package com.codezyu.band
 
 import android.content.Context
 import android.content.ContextWrapper
-import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.codezyu.band.ble.*
@@ -24,6 +23,9 @@ class WeatherAndFacesTest {
         private val peer=HuaweiPacket.ParamsProvider().apply {secretKey=ByteArray(16){it.toByte()}}
         private val frames=Frames(peer)
         val sent=mutableListOf<HuaweiPacket>()
+        var weatherStart=0x186a3
+        var weatherCapabilities=0x79
+        var weatherReceipt: Int?=100000
         val listErrors=mutableMapOf<Int,Int>()
         var rejectNames=false
         val listModes get()=sent.filter { it.serviceId.toInt()==0x27 && it.commandId.toInt()==2 }
@@ -34,9 +36,10 @@ class WeatherAndFacesTest {
         override suspend fun read():ByteArray {
             val command=sent.last()
             val fields=when(command.serviceId.toInt() to command.commandId.toInt()){
-                15 to 9 -> HuaweiTLV().put(127,100003)
-                15 to 2 -> HuaweiTLV().put(1,0x79.toByte())
+                15 to 9 -> HuaweiTLV().put(127,weatherStart)
+                15 to 2 -> HuaweiTLV().put(1,weatherCapabilities.toByte())
                 15 to 6 -> HuaweiTLV().put(1,7.toShort())
+                15 to 1 -> weatherReceipt?.let { HuaweiTLV().put(127,it) } ?: HuaweiTLV().put(1)
                 39 to 1 -> HuaweiTLV().put(1,"2.0").put(2,194).put(3,368)
                     .put(4,1.toByte()).put(5,1.toByte())
                 39 to 2 -> listErrors[command.tlv.getByte(6).toInt()]?.let { HuaweiTLV().put(127,it) }
@@ -80,6 +83,38 @@ class WeatherAndFacesTest {
             assertEquals("当前位置",current.getString(8))
             assertEquals(1,device.sent[5].tlv.getObject(0x90).getObjects(0x91).size)
         }finally { weather.enable(false) }
+    }
+
+    private val weatherSample=Forecast(HourForecast(1798351200,21,sky(1)),
+        listOf(DayForecast(15,24,sky(2))),emptyList(),8.0,0,55,20)
+
+    @Test fun rejectedWeatherStartStillChecksSupportAndRequiresCurrentWeatherAck()=runBlocking {
+        val device=PeripheralFixture()
+        device.session.commands[15]=setOf(1,5,6,8)
+        device.weatherStart=0x186a4
+        assertEquals("已更新手环天气",device.session.sendWeather(weatherSample){true})
+        assertEquals(listOf(9,5,2,6,1,8),device.sent.map { it.commandId.toInt() })
+        assertEquals(21,device.sent[4].tlv.getAsInteger(9))
+        device.sent.clear()
+        device.weatherReceipt=0x186a4
+        val refused=runCatching { device.session.sendWeather(weatherSample){true} }.exceptionOrNull()
+        assertTrue(refused is CommandRejected && refused.command==1 && refused.status==0x186a4)
+        assertEquals(listOf(9,5,2,6,1),device.sent.map { it.commandId.toInt() })
+        device.weatherReceipt=null
+        assertTrue(device.session.sendWeather(weatherSample){true}.contains("未确认"))
+    }
+
+    @Test fun weatherFallbackDoesNotIgnoreOtherErrorsOrPretendToSendUnsupportedTemperature()=runBlocking {
+        val device=PeripheralFixture()
+        device.session.commands[15]=setOf(1)
+        device.weatherStart=0x186a1
+        val error=runCatching { device.session.sendWeather(weatherSample){true} }.exceptionOrNull()
+        assertTrue(error is CommandRejected && error.command==9)
+        assertEquals(1,device.sent.size)
+        device.weatherStart=0x186a4
+        device.weatherCapabilities=9
+        assertTrue(device.session.sendWeather(weatherSample){true}.contains("高低温"))
+        assertFalse(device.sent.last().tlv.contains(9))
     }
 
     @Test fun nameLookupKeepsTheIdentifierAndDeviceFlags()=runBlocking {
@@ -134,28 +169,31 @@ class WeatherAndFacesTest {
         assertEquals(listOf(3,3),device.listModes)
     }
 
-    @Test fun spectrumHasRealCoverAndEmbeddedThumbnailAndCanBeRemembered(){
+    @Test fun builtInFacesHaveRealCoversAndEmbeddedThumbnailsAndCanBeRemembered(){
         val context=object:ContextWrapper(app){
             override fun getNoBackupFilesDir()=File(baseContext.cacheDir,"test-face")
             override fun getSharedPreferences(name:String,mode:Int)=
                 baseContext.getSharedPreferences("test-face-$name",mode)
         }
         val library=FaceLibrary(context)
-        val pack=library.read(Uri.parse(SPECTRUM))
-        val preview=pack.preview("unknown")
-        assertEquals("光谱",preview.title)
-        assertEquals("HWHD07",preview.screen)
-        assertEquals(506,preview.image?.width)
-        assertEquals(960,preview.image?.height)
-        val embedded=pack.copy(cover=null).preview("none").image
-        assertEquals(126,embedded?.width)
-        assertEquals(238,embedded?.height)
+        for(item in BuiltInFace.entries) {
+            val pack=library.read(item.uri)
+            val preview=pack.preview("unknown")
+            assertEquals(item.title,preview.title)
+            assertEquals("HWHD07",preview.screen)
+            assertEquals(506,preview.image?.width)
+            assertEquals(960,preview.image?.height)
+            val embedded=pack.copy(cover=null).preview("none").image
+            assertEquals(126,embedded?.width)
+            assertEquals(238,embedded?.height)
+        }
+        val preview=library.read(BuiltInFace.FRONTIER.uri).preview("unknown")
         assertNull(embeddedThumbnail(byteArrayOf(1,2,3)))
         val face=Face("000012345","1.0.0",false,false)
         try {
             library.save(face,preview)
             val saved=FaceLibrary(context).installed(face.copy(current=true))
-            assertEquals("光谱",saved.title)
+            assertEquals("终末地",saved.title)
             assertNotNull(saved.image)
             assertNull(library.installed(face.copy(version="1.0.1")).image)
         } finally { library.remove(face) }

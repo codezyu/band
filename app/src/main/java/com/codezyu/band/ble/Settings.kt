@@ -103,7 +103,7 @@ private suspend fun Session.readFaceList():Watchface.DeviceWatchInfo.Response {
             return reply
         } catch(e:CommandRejected) {
             if(e.service!=0x27 || e.command!=2 || e.status!=0x186a4) throw e
-            if(mode.toInt()==1) throw BandError("手环拒绝读取已安装的表盘（27/02 · 186A4）。仍可预览光谱和本地表盘。")
+            if(mode.toInt()==1) throw BandError("手环拒绝读取已安装的表盘（27/02 · 186A4）。仍可预览内置和本地表盘。")
             mode=1
         }
     }

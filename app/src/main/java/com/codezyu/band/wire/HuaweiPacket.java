@@ -675,41 +675,12 @@ public class HuaweiPacket {
         return payload;
     }
 
-    public List<byte[]> serializeFileChunk(byte[] fileChunk, int uploadPosition, int unitSize, byte fileId, boolean useEncryption) throws SerializeException {
-        List<byte[]> retv = new ArrayList<>();
-        final int subHeaderLength = 6;
-
-        int packetCount = (int) Math.ceil(((double) fileChunk.length) / (double) unitSize);
-
-        ByteBuffer buffer = ByteBuffer.wrap(fileChunk);
-
-        int sliceStart = uploadPosition;
-
-        for (int i = 0; i < packetCount; i++) {
-
-            int contentSize = Math.min(unitSize, buffer.remaining());
-
-            ByteBuffer payload = ByteBuffer.allocate(contentSize + subHeaderLength);
-            payload.put(fileId);
-            payload.put((byte)i);
-            payload.putInt(sliceStart);
-
-            byte[] packetContent = new byte[contentSize];
-            buffer.get(packetContent);
-            payload.put(packetContent);
-
-            byte[] new_payload = encryptIfRequired(payload.array(), useEncryption);
-
-            if (new_payload == null) {
-                throw new HuaweiPacket.SerializeException("new payload is null");
-            }
-
-            retv.addAll(serializeSliced(new_payload)); // this function has code to determine sliced and unsliced send type should be used
-
-            sliceStart += contentSize;
-
-        }
-        return retv;
+    // One 28/06 unit. Sequence restarts at zero for each requested window, offset is absolute.
+    public List<byte[]> serializeFileUnit(byte[] data, int offset, int length, byte fileId,
+                                         int sequence, boolean useEncryption) throws SerializeException {
+        ByteBuffer payload = ByteBuffer.allocate(6 + length);
+        payload.put(fileId).put((byte) sequence).putInt(offset).put(data, offset, length);
+        return serializeSliced(encryptIfRequired(payload.array(), useEncryption));
     }
 
     public List<byte[]> serialize() throws CryptoException {

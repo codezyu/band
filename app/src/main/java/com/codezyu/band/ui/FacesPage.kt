@@ -41,7 +41,6 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
 @Composable fun FacesPage(band:Band,s:BandState){
     val library=band.faceLibrary
     val scope=rememberCoroutineScope()
-    val bundled=remember { Uri.parse(SPECTRUM) }
     var detail by remember {mutableStateOf<FaceDialog?>(null)}
     var remove by remember {mutableStateOf<Face?>(null)}
     var fileError by remember {mutableStateOf("")}
@@ -56,25 +55,10 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
                 .onFailure { fileError="无法读取表盘，请选择华为手环 8 的 .hwt 文件。" }
         }
     }
-    val cover by produceState<FaceCover?>(null,library) {
-        value=withContext(Dispatchers.IO){library.read(bundled).preview("光谱")}
-    }
     val supported=s.features.isEmpty() || s.has(0x27,1)
     val ready=s.address!=null && supported && !s.edits.facesBusy
     Status(s)
-    cover?.let { item->
-        CardBox {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(18.dp)){
-                Box(Modifier.clickable {detail=FaceDialog(item,bundled)}){ FaceImage(item,90) }
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    Text("光谱",fontSize=23.sp,fontWeight=FontWeight.Bold,color=ink)
-                    Caption("华为手环 8 · 194 × 368")
-                    Caption("时间、日期和电量\n心率、气温、步数和睡眠")
-                    OutlinedButton({detail=FaceDialog(item,bundled)}){Text("预览表盘")}
-                }
-            }
-        }
-    }
+    BuiltInGallery(library,!s.edits.facesBusy){item,uri-> detail=FaceDialog(item,uri)}
     if(s.address==null) Caption("可以先预览，连接手环后再安装。")
     else if(!supported) Caption("本次同步没有检测到可管理的表盘服务。")
     if(s.address!=null && supported){
@@ -126,6 +110,7 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
                 if(entry.cover.image!=null){
                     FaceImage(entry.cover,143)
                     Caption("示例数据，实际显示以手环为准。")
+                    if(entry.uri?.scheme=="asset") Caption("心率跟随手环监测模式刷新。气温需开启「天气同步」。")
                 }else Caption(if(face==null)"这个文件没有可用的预览图。" else "手环未提供预览图。切换后可在手环上查看。")
                 if(face!=null) Caption("ID ${face.name} · ${face.version}")
                 else if(!compatible) Caption("这个表盘的屏幕规格与华为手环 8 不符。",color=scheme.error)
