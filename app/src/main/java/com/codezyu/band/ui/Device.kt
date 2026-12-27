@@ -219,12 +219,12 @@ enum class Page(val title:String) {
     Section("本地共享")
     CardBox {
         Text("每日健康摘要",fontWeight=FontWeight.Bold,color=ink)
-        Caption("基础摘要包含睡眠、步数、活动分钟及同步时间。扩展摘要还包括心率、压力、HRV、血氧、睡眠分期和消耗，需要单独授权。",Modifier.padding(vertical=9.dp))
-        var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri in HealthProvider.grantUris})}
+        Caption("允许其他应用按日期读取睡眠、心率、压力、HRV、血氧和活动汇总。仅在你授权后可读。",Modifier.padding(vertical=9.dp))
+        var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri==HealthProvider.SUMMARY})}
         Caption(if(granted)"已有应用获得持续读取授权" else "暂无持续授权")
         OutlinedButton({
-            HealthProvider.grantUris.forEach { ctx.revokeUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri in HealthProvider.grantUris }
+            ctx.revokeUriPermission(HealthProvider.SUMMARY,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri==HealthProvider.SUMMARY }
             status=if(granted)"请稍后重试" else "已撤销读取授权"
         },modifier=Modifier.fillMaxWidth().padding(top=10.dp)){Text("撤销全部读取授权")}
     }

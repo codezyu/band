@@ -28,15 +28,15 @@ class DeviceTest {
         }finally{file.delete()}
     }
     @Test fun readOnlyProvider(){
-        app.contentResolver.query(HealthProvider.DAYS,null,null,arrayOf("1970-01-03"),null)!!.use {
+        app.contentResolver.query(HealthProvider.SUMMARY,null,null,arrayOf("1970-01-03"),null)!!.use {
             assertTrue(it.moveToFirst())
-            assertEquals(7,it.columnCount)
+            assertEquals(18,it.columnCount)
             assertEquals("1970-01-03",it.getString(0))
             assertTrue(it.isNull(it.getColumnIndexOrThrow("steps")))
         }
     }
 
-    @Test fun summaryVersionsKeepTheOriginalContractAndRespectMissingData(){
+    @Test fun oneDailySummaryIncludesAllRecordedFieldsAndRespectsMissingData(){
         val file=File.createTempFile("summary-", ".db",app.cacheDir)
         val date=LocalDate.of(1970,1,2)
         try {
@@ -47,19 +47,14 @@ class DeviceTest {
                 [87060,87120,1,2],[110000,110900,5,1]]}"""
             BandCore.run(file.path,"ingest",fixture)
             val snap=Snapshot.read(BandCore.run(file.path,"dashboard","[86400,172800]"))
-            val basic=snap.dailySummary(date,42,false)
-            val extra=snap.dailySummary(date,42,true)
-            assertEquals(7,basic.size)
-            assertEquals(basic.entries.toList(),extra.entries.take(7))
-            assertEquals(listOf(56L,61L,35L,42L,98L,10L,6L,5L,1L,15L,220L),extra.values.drop(7))
+            val summary=snap.dailySummary(date,42)
+            assertEquals(18,summary.size)
+            assertEquals(21L,summary["sleep_minutes"])
+            assertEquals(42L,summary["last_sync_ms"])
+            assertEquals(listOf(56L,61L,35L,42L,98L,10L,6L,5L,1L,15L,220L),summary.values.drop(7))
             val empty=Snapshot.read(BandCore.run(file.path,"dashboard","[172800,259200]"))
-            assertTrue(empty.dailySummary(date.plusDays(1),0,true).values.drop(1).all { it==null })
+            assertTrue(empty.dailySummary(date.plusDays(1),0).values.drop(1).all { it==null })
         }finally { file.delete() }
-        app.contentResolver.query(HealthProvider.DAYS_V2,null,null,arrayOf("1970-01-03"),null)!!.use {
-            assertEquals(18,it.columnCount)
-            assertTrue(it.moveToFirst())
-            assertTrue(it.isNull(it.getColumnIndexOrThrow("hrv_avg_ms")))
-        }
     }
 
     /** Only runs when explicitly selected on a disposable emulator. No samples are bundled with Band. */
