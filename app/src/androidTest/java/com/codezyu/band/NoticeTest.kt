@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NoticeTest {
+    @Suppress("DEPRECATION") // The public SDK exposes the constructor with the legacy score field.
     private fun message(source:String="demo",summary:Boolean=false):StatusBarNotification {
         val content=Notification().apply {
             extras.putCharSequence(Notification.EXTRA_TITLE,"小明")
@@ -26,8 +27,8 @@ class NoticeTest {
             extras.putCharSequence(Notification.EXTRA_BIG_TEXT,"你好")
             if(summary) flags=flags or Notification.FLAG_GROUP_SUMMARY
         }
-        return StatusBarNotification(source,source,1,null,Process.myUid(),Process.myPid(),
-            content,Process.myUserHandle(),null,System.currentTimeMillis())
+        return StatusBarNotification(source,source,1,null,Process.myUid(),Process.myPid(),0,
+            content,Process.myUserHandle(),System.currentTimeMillis())
     }
 
     @Test fun onlySelectedNotificationsAreProcessed() {
