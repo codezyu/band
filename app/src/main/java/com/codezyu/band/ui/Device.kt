@@ -61,7 +61,7 @@ enum class Page(val title:String) {
 
 @Composable fun Device(band:Band,s:BandState,go:(Page)->Unit,sync:()->Unit){
     var confirmForget by remember { mutableStateOf(false) }
-    val alerts by band.forwarding.state.collectAsStateWithLifecycle()
+    val connection by band.connection.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     if(s.address==null) PairCard{go(Page.PAIR)}
     else {
@@ -72,7 +72,12 @@ enum class Page(val title:String) {
                     Text(s.name,fontWeight=FontWeight.Bold,color=ink,fontSize=19.sp)
                     Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(vertical=6.dp)){
                         Box(Modifier.size(8.dp).background(if(s.connected)tint(Mint) else soft,CircleShape))
-                        Caption(when {alerts.connected->"  已连接 · 通知转发中";s.connected->"  已连接";else->"  已配对 · 按需连接"})
+                        Caption("  "+when {
+                            connection.forwarding -> "已连接 · 通知转发中"
+                            s.connected -> "已连接"
+                            !connection.maintain -> "已配对 · 按需连接"
+                            else -> connection.linkStatus.ifBlank { "等待连接" }
+                        })
                         s.power?.let {Caption("   电量 $it%",color=tint(Mint))}
                     }
                     Caption("上次同步  ${syncLabel(s.synced)}")
@@ -103,9 +108,11 @@ enum class Page(val title:String) {
     }
     Section("本机设置")
     CardBox(padding=0){
-        LineItem("通知转发",alerts.description,Icons.Rounded.NotificationsActive,tint(Color(0xFFD48325)),click={go(Page.FORWARD)})
+        LineItem("通知转发",connection.description,Icons.Rounded.NotificationsActive,tint(Color(0xFFD48325)),click={go(Page.FORWARD)})
         DividerLine()
-        LineItem("同步方式",if(s.period==0)"关闭定时同步" else "约每 ${s.period} 小时同步",Icons.Rounded.Sync,click={go(Page.SYNC)})
+        val mode=if(connection.maintain) "保持连接" else "按需连接"
+        val period=if(s.period==0)"关闭定时同步" else "约每 ${s.period} 小时同步"
+        LineItem("同步方式","$mode · $period",Icons.Rounded.Sync,click={go(Page.SYNC)})
         DividerLine()
         LineItem("数据管理","导出、备份、恢复与只读授权",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
         DividerLine()
@@ -150,7 +157,17 @@ enum class Page(val title:String) {
 }
 
 @Composable fun SyncPage(band:Band,s:BandState) {
+    val mode by band.connection.state.collectAsStateWithLifecycle()
     CardBox(padding=0){
+        val hint=when {
+            mode.keepConnected -> "配对后在后台保持蓝牙连接，断开时自动重连"
+            mode.wantsNotices -> "转发通知期间保持连接，关闭转发后按需连接"
+            else -> "按需连接，完成同步或设置后断开"
+        }
+        LineItem("保持连接",hint,tail={
+            Switch(mode.keepConnected,band.connection::keepConnected)
+        })
+        DividerLine()
         LineItem("打开时同步","上次活动同步超过 15 分钟后增量读取",tail={
             Switch(s.onOpen,{band.options(onOpen=it)})
         })
@@ -164,7 +181,7 @@ enum class Page(val title:String) {
             })
         }
     }
-    Caption("通常在同步后断开蓝牙。开启通知转发时保持连接。系统省电策略可能推迟定时任务。",Modifier.padding(horizontal=5.dp))
+    Caption("保持连接与同步频率相互独立。开启通知转发期间需要保持连接。系统省电策略可能影响后台连接和定时同步。",Modifier.padding(horizontal=5.dp))
 }
 
 @Composable fun DataPage(band:Band,s:BandState) {
@@ -202,12 +219,12 @@ enum class Page(val title:String) {
     Section("本地共享")
     CardBox {
         Text("每日健康摘要",fontWeight=FontWeight.Bold,color=ink)
-        Caption("其他应用可以请求读取每日睡眠、步数、活动分钟及同步时间。只有你明确同意后才能读取。",Modifier.padding(vertical=9.dp))
-        var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri==HealthProvider.DAYS})}
+        Caption("基础摘要包含睡眠、步数、活动分钟及同步时间。扩展摘要还包括心率、压力、HRV、血氧、睡眠分期和消耗，需要单独授权。",Modifier.padding(vertical=9.dp))
+        var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri in HealthProvider.grantUris})}
         Caption(if(granted)"已有应用获得持续读取授权" else "暂无持续授权")
         OutlinedButton({
-            ctx.revokeUriPermission(HealthProvider.DAYS,Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri==HealthProvider.DAYS }
+            HealthProvider.grantUris.forEach { ctx.revokeUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri in HealthProvider.grantUris }
             status=if(granted)"请稍后重试" else "已撤销读取授权"
         },modifier=Modifier.fillMaxWidth().padding(top=10.dp)){Text("撤销全部读取授权")}
     }

@@ -36,6 +36,32 @@ class DeviceTest {
         }
     }
 
+    @Test fun summaryVersionsKeepTheOriginalContractAndRespectMissingData(){
+        val file=File.createTempFile("summary-", ".db",app.cacheDir)
+        val date=LocalDate.of(1970,1,2)
+        try {
+            val fixture="""{"points":[[85901,"hr",60],[86400,"hr",61],[88700,"hr",99],
+                [86430,"rest",55],[86490,"rest",56],[86460,"hrv",42],[87000,"stress",35],
+                [90200,"spo2",98],[87000,"energy",13],[87300,"energy",12],[87500,"total_energy",220]],
+                "stages":[[85800,86400,3,2],[86400,86700,1,2],[86700,87000,2,2],[87000,87060,4,2],
+                [87060,87120,1,2],[110000,110900,5,1]]}"""
+            BandCore.run(file.path,"ingest",fixture)
+            val snap=Snapshot.read(BandCore.run(file.path,"dashboard","[86400,172800]"))
+            val basic=snap.dailySummary(date,42,false)
+            val extra=snap.dailySummary(date,42,true)
+            assertEquals(7,basic.size)
+            assertEquals(basic.entries.toList(),extra.entries.take(7))
+            assertEquals(listOf(56L,61L,35L,42L,98L,10L,6L,5L,1L,15L,220L),extra.values.drop(7))
+            val empty=Snapshot.read(BandCore.run(file.path,"dashboard","[172800,259200]"))
+            assertTrue(empty.dailySummary(date.plusDays(1),0,true).values.drop(1).all { it==null })
+        }finally { file.delete() }
+        app.contentResolver.query(HealthProvider.DAYS_V2,null,null,arrayOf("1970-01-03"),null)!!.use {
+            assertEquals(18,it.columnCount)
+            assertTrue(it.moveToFirst())
+            assertTrue(it.isNull(it.getColumnIndexOrThrow("hrv_avg_ms")))
+        }
+    }
+
     /** Only runs when explicitly selected on a disposable emulator. No samples are bundled with Band. */
     @Test fun screenshots(){
         if (InstrumentationRegistry.getArguments().getString("screenshots")!="yes") return

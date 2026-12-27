@@ -27,11 +27,11 @@ internal fun ForwardingOptions.capture(sbn:StatusBarNotification,label:()->Strin
 }
 
 class BandListener:NotificationListenerService() {
-    private val relay get()=(application as BandApp).band.forwarding
+    private val relay get()=(application as BandApp).band.connection
 
     override fun onNotificationPosted(sbn:StatusBarNotification) {
         val source=sbn.packageName
-        if(source==packageName || !relay.connected) return
+        if(source==packageName || !relay.state.value.forwarding) return
         val notice=relay.state.value.options.capture(sbn) {
             runCatching {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(source,0)).toString()
@@ -46,12 +46,11 @@ class BandListener:NotificationListenerService() {
     }
 }
 
-/** User-initiated companion link. The service lives only while forwarding is requested. */
-class NotificationLinkService:Service() {
-    private val relay get()=(application as BandApp).band.forwarding
+/** Keeps the authenticated BLE link for the selected connection mode. */
+class BandConnectionService:Service() {
+    private val relay get()=(application as BandApp).band.connection
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
-    private var stopReason=""
     override fun onBind(intent:Intent?)=null
 
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
@@ -61,20 +60,20 @@ class NotificationLinkService:Service() {
         }
         val channel="band-link"
         val manager=getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(channel,"手环通知连接",NotificationManager.IMPORTANCE_LOW))
+        manager.createNotificationChannel(NotificationChannel(channel,"手环蓝牙连接",NotificationManager.IMPORTANCE_LOW))
         val open=android.app.PendingIntent.getActivity(this,0,
             Intent(this,com.codezyu.band.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val status=NotificationCompat.Builder(this,channel)
             .setSmallIcon(R.drawable.brand_foreground)
-            .setContentTitle("Band 通知转发")
-            .setContentText("已开启蓝牙通知连接，点按返回 Band")
+            .setContentTitle("Band · 华为手环 8")
+            .setContentText("正在保持蓝牙连接，点按返回 Band")
             .setContentIntent(open).setOngoing(true).setSilent(true).build()
         if(Build.VERSION.SDK_INT>=29) startForeground(8,status,ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         else startForeground(8,status)
         relay.serviceStarted()
         if(job?.isActive!=true) job=scope.launch {
-            stopReason=withContext(Dispatchers.IO){ relay.listen() }
+            withContext(Dispatchers.IO){ relay.listen() }
             stopSelf()
         }
         return START_STICKY
@@ -82,7 +81,7 @@ class NotificationLinkService:Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        relay.serviceStopped(stopReason)
+        relay.serviceStopped()
         super.onDestroy()
     }
 }

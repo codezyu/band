@@ -28,17 +28,18 @@ class LinkRecoveryTest {
 
     @Test fun aSilentProbeReleasesTheOldLinkBeforeOneReconnect()=runBlocking {
         var opens=0
-        val result=withBandLink(identity,{link(opens++==0)},{},true){_,params->
+        val result=openBandLink(identity,{link(opens++==0)},{},true){_,params->
             log.add("action")
-            params.mtu.toInt()
+            assertEquals(20,params.mtu.toInt())
         }
-        assertEquals(20,result)
+        assertEquals(listOf("send 1/1","close","send 1/1","action"),log)
+        result.link.disconnect()
         assertEquals(listOf("send 1/1","close","send 1/1","action","close"),log)
     }
     @Test fun neverRetryAfterControlBegan(){
         assertThrows(LinkTimeout::class.java) {
             runBlocking {
-                withBandLink(identity,{link(false)},{},true){_,_->
+                openBandLink(identity,{link(false)},{},true){_,_->
                     log.add("action")
                     throw LinkTimeout()
                 }
@@ -48,13 +49,13 @@ class LinkRecoveryTest {
     }
     @Test fun twoMissedProbesDoNotProduceAWrite(){
         assertThrows(LinkTimeout::class.java) {
-            runBlocking { withBandLink(identity,{link(true)},{},true){_,_->log.add("action")} }
+            runBlocking { openBandLink(identity,{link(true)},{},true){_,_->log.add("action")} }
         }
         assertEquals(listOf("send 1/1","close","send 1/1","close"),log)
     }
     @Test fun firstPairingRemainsOneAttempt(){
         assertThrows(LinkTimeout::class.java) {
-            runBlocking { withBandLink(identity,{link(true)},{},false){_,_->log.add("action")} }
+            runBlocking { openBandLink(identity,{link(true)},{},false){_,_->log.add("action")} }
         }
         assertEquals(listOf("send 1/1","close"),log)
     }

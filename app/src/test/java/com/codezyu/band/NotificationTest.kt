@@ -54,18 +54,32 @@ class NotificationTest {
         assertTrue(packet.serialize().isNotEmpty())
     }
 
-    @Test fun activeLinkSerializesSettingsAndNotificationsAndWaitsForTeardown()=runBlocking {
-        val g=SessionGate<String>()
+    @Test fun linkAndNotificationDefaultsAreIndependent() {
+        val first=ConnectionState()
+        assertTrue(first.maintain)
+        assertFalse(first.wantsNotices)
+        val onDemand=first.copy(keepConnected=false)
+        assertFalse(onDemand.maintain)
+        assertFalse(onDemand.copy(access=true).maintain)
+        assertFalse(onDemand.copy(options=allowed).maintain)
+        val active=onDemand.copy(access=true,options=allowed)
+        assertTrue(active.maintain)
+        assertTrue(active.wantsNotices)
+        assertFalse(active.copy(options=allowed.copy(packages=emptySet())).maintain)
+        assertTrue(active.copy(keepConnected=true,access=false).maintain)
+    }
+
+    @Test fun pairingHandsOffTheOpenLinkToSettingsAndNotifications()=runBlocking {
+        val log=mutableListOf<String>()
+        val gate=SessionGate<String> { log.add("close $it") }
         val ready=CompletableDeferred<Unit>()
         val close=CompletableDeferred<Unit>()
-        val log=mutableListOf<String>()
+        var enabled=true
         withTimeout(5000){
+            gate.access({enabled}) { acquire { log.add("pair"); "same" } }
             val owner=launch {
-                g.retain(open={hold->
-                    log.add("open")
-                    hold("same")
-                    log.add("close")
-                }) {
+                gate.maintain({enabled},{error("unnecessary handshake")},{}) {
+                    assertEquals("same",it)
                     ready.complete(Unit)
                     close.await()
                 }
@@ -74,35 +88,63 @@ class NotificationTest {
             val started=CompletableDeferred<Unit>()
             val finish=CompletableDeferred<Unit>()
             val settings=launch {
-                g.access { link->
+                gate.access({enabled}) {
+                    val link=acquire {error("reconnected")}
                     assertEquals("same",link)
                     log.add("write"); started.complete(Unit); finish.await(); log.add("ack")
                 }
             }
             started.await()
             val notification=launch(start=CoroutineStart.UNDISPATCHED) {
-                g.access { link->assertEquals("same",link);log.add("notify") }
+                gate.onSession("same") { log.add("notify") }
             }
             close.complete(Unit)
             yield()
-            assertEquals(listOf("open","write"),log)
+            assertEquals(listOf("pair","write"),log)
             finish.complete(Unit)
-            joinAll(owner,settings,notification)
-            assertEquals(listOf("open","write","ack","notify","close"),log)
-            g.access { assertNull(it) }
+            joinAll(settings,notification)
+            enabled=false
+            owner.cancelAndJoin()
+            assertEquals(listOf("pair","write","ack","notify","close same"),log)
+            gate.access({false}) { assertNull(live) }
         }
     }
 
-    @Test fun serviceCancellationReleasesTheLinkForNormalSync()=runBlocking {
-        val g=SessionGate<String>()
-        val ready=CompletableDeferred<Unit>()
-        val owner=launch {
-            g.retain(open={hold->hold("paired")}) {ready.complete(Unit);awaitCancellation()}
+    @Test fun radioLossReconnectsWithoutReplayingThePreviousAction()=runBlocking {
+        val log=mutableListOf<String>()
+        val gate=SessionGate<String> { log.add("close $it") }
+        var attempt=0
+        var enabled=true
+        withTimeout(10000) {
+            gate.maintain({enabled},{ "link-${++attempt}" },{log.add("retry")}) { session->
+                log.add("ready $session")
+                if(attempt==1) gate.onSession(session) { log.add("write") }
+                else enabled=false
+            }
+            assertEquals(listOf("ready link-1","write","close link-1","retry",
+                "ready link-2","close link-2"),log)
         }
-        withTimeout(5000){
-            ready.await()
+    }
+
+    @Test fun manualSyncDuringBackoffWakesTheServiceAndOnDemandClosesImmediately()=runBlocking {
+        val closed=mutableListOf<String>()
+        val gate=SessionGate<String> { closed.add(it) }
+        val retry=CompletableDeferred<Unit>()
+        val ready=CompletableDeferred<String>()
+        val owner=launch {
+            gate.maintain({true},{throw java.io.IOException("out of range")},{retry.complete(Unit)}) {
+                ready.complete(it)
+                awaitCancellation()
+            }
+        }
+        withTimeout(2500) {
+            retry.await()
+            gate.access({true}) { acquire {"manual"} }
+            assertEquals("manual",ready.await())
             owner.cancelAndJoin()
-            g.access {assertNull(it)}
+            gate.access({false}) { assertNull(live); acquire {"temporary"} }
+            gate.access({false}) { assertNull(live) }
+            assertEquals(listOf("manual","temporary"),closed)
         }
     }
 }

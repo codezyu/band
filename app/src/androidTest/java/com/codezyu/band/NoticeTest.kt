@@ -44,7 +44,7 @@ class NoticeTest {
         val listener=pm.getServiceInfo(ComponentName(ctx,BandListener::class.java),0)
         assertFalse(listener.exported)
         assertEquals(Manifest.permission.BIND_NOTIFICATION_LISTENER_SERVICE,listener.permission)
-        val link=pm.getServiceInfo(ComponentName(ctx,NotificationLinkService::class.java),0)
+        val link=pm.getServiceInfo(ComponentName(ctx,BandConnectionService::class.java),0)
         assertFalse(link.exported)
         if(Build.VERSION.SDK_INT>=29){
             assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,link.foregroundServiceType)

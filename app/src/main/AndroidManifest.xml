@@ -30,7 +30,7 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
-        <service android:name=".alerts.NotificationLinkService" android:exported="false"
+        <service android:name=".alerts.BandConnectionService" android:exported="false"
             android:foregroundServiceType="connectedDevice"/>
         <activity android:name=".data.GrantActivity" android:exported="true" android:excludeFromRecents="true"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"

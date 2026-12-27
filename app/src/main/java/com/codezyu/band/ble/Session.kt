@@ -14,13 +14,13 @@ open class BandError(message:String):IOException(message)
 internal class LinkTimeout:BandError("读取连接参数超时（01/01），请将手环靠近手机并确认其他运动应用已断开。")
 
 /** Only the read-only link probe may be repeated. Authentication and writes are outside its retry. */
-internal suspend fun <T> withBandLink(
+internal suspend fun openBandLink(
     identity:PairIdentity,
     connect:suspend ()->BandLink,
     report:(String)->Unit,
     reconnect:Boolean,
-    action:suspend (Session, DeviceConfig.LinkParams.Response)->T
-):T {
+    prepare:suspend (Session, DeviceConfig.LinkParams.Response)->Unit
+):Session {
     var retry=false
     while(true) {
         if(retry){
@@ -28,6 +28,7 @@ internal suspend fun <T> withBandLink(
             delay(450)
         }
         val link=connect()
+        var prepared=false
         try {
             val session=Session(link,identity,report)
             val info=try {
@@ -39,9 +40,11 @@ internal suspend fun <T> withBandLink(
                 retry=true
                 continue
             }
-            return action(session,info)
+            prepare(session,info)
+            prepared=true
+            return session
         } finally {
-            withContext(NonCancellable){ link.disconnect() }
+            if(!prepared) withContext(NonCancellable){ link.disconnect() }
         }
     }
 }

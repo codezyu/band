@@ -22,8 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codezyu.band.Band
 import com.codezyu.band.alerts.BandListener
-import com.codezyu.band.alerts.Forwarding
-import com.codezyu.band.alerts.ForwardingState
+import com.codezyu.band.alerts.BandConnection
+import com.codezyu.band.alerts.ConnectionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.Collator
@@ -53,7 +53,7 @@ private fun permissionPage(ctx:Context) {
 
 @Composable fun ForwardingPage(band:Band) {
     val ctx=LocalContext.current
-    val relay=band.forwarding
+    val relay=band.connection
     val state by relay.state.collectAsStateWithLifecycle()
     val bandState by band.state.collectAsStateWithLifecycle()
     val options=state.options
@@ -96,7 +96,7 @@ private fun permissionPage(ctx:Context) {
     }
 }
 
-@Composable private fun ForwardingControls(relay:Forwarding,state:ForwardingState,paired:Boolean) {
+@Composable private fun ForwardingControls(relay:BandConnection,state:ConnectionState,paired:Boolean) {
     val ctx=LocalContext.current
     val options=state.options
     CardBox(padding=0){
@@ -118,6 +118,6 @@ private fun permissionPage(ctx:Context) {
                 Icons.Rounded.Settings,click={permissionPage(ctx)})
         }
     }
-    Caption("开启并选择应用后，Band 会保持蓝牙连接，可能增加耗电。通知只经蓝牙发送，不保存、不上传。关闭时恢复按需连接。")
+    Caption("通知只经蓝牙发送，不保存、不上传。转发时需要保持连接，关闭转发后按「同步方式」中的设置连接。")
     if(options.enabled && !state.access) Caption("请在系统设置中允许「Band 通知转发」读取通知。",color=accent)
 }

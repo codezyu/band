@@ -1,35 +1,68 @@
 package com.codezyu.band.ble
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Keep one authenticated connection for notification forwarding while giving each protocol
- * exchange exclusive access. An idle connection never owns the I/O lock. Teardown waits for
- * the current request before releasing the underlying GATT link.
+/** One owner for the long-lived connection, one exchange at a time on the wire.
+ * A session opened by pairing, sync or a queued edit can be adopted without reconnecting.
  */
-internal class SessionGate<T:Any> {
+internal class SessionGate<T:Any>(private val close:suspend (T)->Unit) {
     private val io=Mutex()
     private val owner=Mutex()
-    private var shared:T?=null
+    private val current=MutableStateFlow<T?>(null)
 
-    suspend fun <R> access(block:suspend (T?)->R):R=io.withLock { block(shared) }
+    inner class Exchange internal constructor() {
+        val live get()=current.value
+        suspend fun acquire(open:suspend ()->T):T = live ?: open().also { current.value=it }
+    }
 
-    suspend fun retain(open:suspend (suspend (T)->Unit)->Unit, untilClosed:suspend (T)->Unit) {
+    private suspend fun drop() {
+        val session=current.value ?: return
+        current.value=null
+        withContext(NonCancellable) { close(session) }
+    }
+
+    suspend fun <R> access(keep:()->Boolean,block:suspend Exchange.()->R):R=io.withLock {
+        try { Exchange().block() }
+        finally { if(!keep()) drop() }
+    }
+
+    suspend fun <R> onSession(session:T,block:suspend T.()->R):R?=io.withLock {
+        if(current.value===session) session.block() else null
+    }
+
+    /** An explicit request can reconnect while the owner is waiting. Adopt that link immediately.
+     * Only the connection is restored. The preceding operation is never replayed here.
+     */
+    suspend fun maintain(enabled:()->Boolean,open:suspend ()->T,waiting:()->Unit,
+                         connected:suspend (T)->Unit) {
         owner.withLock {
-            io.withLock {
-                open { session->
-                    shared=session
-                    io.unlock()
+            var pause=3000L
+            try {
+                while(currentCoroutineContext().isActive && enabled()){
                     try {
-                        untilClosed(session)
-                    } finally {
-                        withContext(NonCancellable) { io.lock() }
-                        shared=null
-                    }
+                        val session=io.withLock { Exchange().acquire(open) }
+                        pause=3000L
+                        connected(session)
+                    } catch(e:CancellationException){ throw e }
+                    catch(_:Exception){ /* Link failure. Release it before the next attempt. */ }
+                    finally { withContext(NonCancellable){ io.withLock { drop() } } }
+                    if(!enabled()) break
+                    waiting()
+                    withTimeoutOrNull(pause){ current.first { it!=null } }
+                    pause=minOf(60000L,pause*2)
                 }
+            } finally {
+                // A manual connection may have arrived just as the service was stopped.
+                withContext(NonCancellable){ io.withLock { drop() } }
             }
         }
     }

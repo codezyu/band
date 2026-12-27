@@ -66,7 +66,10 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
     }
     var scanIntent by rememberSaveable {mutableStateOf(false)}
     val grant=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){
-        if(ctx.permitted(scanIntent)){if(scanIntent)runScan() else runSync()}
+        if(ctx.permitted(scanIntent)){
+            band.connection.refresh()
+            if(scanIntent)runScan() else runSync()
+        }
         else band.feedback("未获得蓝牙权限。可在系统应用设置中允许附近设备。",true)
     }
     fun connect(scan:Boolean){
@@ -77,8 +80,9 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
     val lifecycle=LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {
         val observer=LifecycleEventObserver { _,event->
-            if(event==Lifecycle.Event.ON_RESUME) band.forwarding.refresh()
+            if(event==Lifecycle.Event.ON_RESUME) band.connection.refresh()
             if(event==Lifecycle.Event.ON_START){
+                band.connection.refresh()
                 val today=LocalDate.now().toEpochDay()
                 if(dayNumber==previousToday) dayNumber=today
                 previousToday=today
