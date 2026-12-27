@@ -1,14 +1,22 @@
 # Band 表盘 · 华为手环 8
 
-[终末地](../app/src/main/assets/Band-Frontier.hwt) · [雪豹](../app/src/main/assets/Band-SnowLeopard.hwt) · [日照金山](../app/src/main/assets/Band-Summit.hwt) · [构建脚本](../tools/watchfaces.cjs)
+[雪雾工厂](../app/src/main/assets/Band-Frostworks.hwt) · [辉光池](../app/src/main/assets/Band-GlowPool.hwt) · [终末地](../app/src/main/assets/Band-Frontier.hwt) · [雪豹](../app/src/main/assets/Band-SnowLeopard.hwt) · [日照金山](../app/src/main/assets/Band-Summit.hwt)
 
-三款均使用 HWHD07，194 × 368 像素。时间、消耗千卡、心率、剩余电量和气温来自手环。手机封面和手环选择界面使用示例数据，实际字体和刷新频率由固件决定。若手环支持，可在「设备 → 健康监测」开启连续测量及实时心率。气温需要「设备 → 天气同步」开启并成功下发。
+五款均使用 HWHD07，194 × 368 像素。时间、消耗千卡、心率、剩余电量和气温来自手环。手机封面和手环选择界面使用示例数据，实际字体和刷新频率由固件决定。若手环支持，可在「设备 → 健康监测」开启连续测量及实时心率。气温需要「设备 → 天气同步」开启并成功下发。
 
-1. 打开「设备 → 表盘」，选中一款后点「预览表盘」。
+1. 打开「设备 → 表盘」，左右滑动选择一款，点「预览表盘」。雪雾工厂和辉光池可以分别预览四个状态。
 2. 确认配对的是华为手环 8，点「安装到手环」。传输期间保持手环在手机附近。
 3. 在已安装列表中选择「使用」。若手环没有立即更新列表，点「从手环读取表盘」再确认。
 
 导入其他文件可点「选择本地 .hwt 表盘」。Band 先读取包内封面或小图，未提供封面时尝试解码 HWHD07 的内嵌缩略图。安装成功后按手环实际返回的 ID 与版本在手机上保存预览。已安装列表和名称查询没有图片字段，因此没有本机封面的表盘不会出现猜测的配图。
+
+## 雪雾工厂和辉光池
+
+**雪雾工厂**按手环提供的当日热量进度驱动灯光。传送桥先亮，约 40% 后厂房通电，约 60% 后翼楼和塔身逐步点亮，达标时塔顶亮起。表盘用多张透明进度切片表现亮灯顺序，亮起范围按像素推进。预览使用 500 千卡举例，实际使用手环提供的热量比例。目标由固件根据步数目标换算，安装表盘不会设置目标。
+
+**辉光池**按手环本地时间切换。07:00 起蓝色正常，17:00 起橙色预警，19:00 起红环蓝心，21:00 起全红至次日 07:00。红色表现的是时间变化，和心率、热量、健康风险无关。
+
+两款表盘的电量数字和进度条分别取手环电量及电量比例。电量背景按手环提供的 0%、10%、20% 三档显示红色。预览按上界分档模拟，实际 20% 到 21% 的切换需要在对应固件上确认。预览切换不会修改安装包，每个主题只需安装一份。
 
 ## 更换照片
 
@@ -29,6 +37,22 @@ Band 在本机保存裁剪结果，生成表盘背景、手环缩略图和手机
 如果仍显示 `27/02 · 186A4`，表示手环拒绝提供列表，不能据此判断存储已满。可以继续预览本地表盘。请保留配对和已安装表盘，反馈时提供固件版本和错误编号即可。
 
 ## 重新生成
+
+雪雾工厂、辉光池使用[无字场景与字形](../tools/watchface-art/endfield)、[生成器](../tools/endfield.cjs)和[回读验证](../tools/check-endfield.cjs)。与下文旧款生成器使用相同的 Node.js 环境和表盘编辑器版本。
+
+```sh
+node tools/endfield.cjs ../huawei-watchface-editor ./output
+node tools/check-endfield.cjs ../huawei-watchface-editor ./output
+node ../huawei-watchface-editor/editor/test-core.js ./output/Band-Frostworks.hwt ./output/Band-GlowPool.hwt
+```
+
+把输出目录的两份 `.hwt` 和八张 `.webp` 放入 `app/src/main/assets`。预览图由实际二进制图层回读渲染，只有温度使用近似固件字体。手环选择缩略图、手机封面和预览状态图包含示例数值，实际运行时使用手环的控件。表盘切换无需手机按时推送图片。
+
+数据编号依据华为 [Theme Studio](https://developer.huawei.com/consumer/cn/doc/Tools-Library/theme_download-0000001050424897/) 11.0.20.310 的 Fara 规格。时间四位为 59–62，十二时辰为 99，热量及比例为 1 和 158，心率为 2，气温为 4，电量、档位和比例为 9、54、163。参见[手环能力](https://developer.huawei.com/consumer/cn/doc/content/194-capability-0000001591976781/)、[数值类型](https://developer.huawei.com/consumer/cn/doc/content/value-type-0000001529974532/)及[容量计算规则](https://developer.huawei.com/consumer/cn/doc/content/constraints-0000001580893701/)。
+
+### 终末地、雪豹和日照金山
+
+原三款使用[构建脚本](../tools/watchfaces.cjs)。
 
 使用 Node.js 22、`@napi-rs/canvas@0.1.80` 和 [Huawei Watchface Editor](https://github.com/404foundOwO/huawei-watchface-editor/tree/b7de0c6dea454f281a6b92c78bb94d77ed912b4c)。后者只用作离线打包工具。要求 Node.js 能解析 canvas 依赖，预览图中的中文示例使用本机可用的中文字体。
 

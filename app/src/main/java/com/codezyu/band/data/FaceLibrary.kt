@@ -11,7 +11,10 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal enum class BuiltInFace(val id:String,val title:String,val editable:Boolean) {
+internal enum class BuiltInFace(val id:String,val title:String,val editable:Boolean,
+                                val stages:List<String> = emptyList(),val initialStage:Int=0) {
+    FROSTWORKS("Frostworks","雪雾工厂",false,listOf("待机","桥灯","厂房","满充"),3),
+    GLOW_POOL("GlowPool","辉光池",false,listOf("正常","预警","过载","失控")),
     FRONTIER("Frontier","终末地",false),
     LEOPARD("SnowLeopard","雪豹",true),
     SUMMIT("Summit","日照金山",true);
@@ -93,6 +96,10 @@ internal class FaceLibrary(private val app:Context) {
     private val folder=File(app.noBackupFilesDir,"face-covers")
     private fun key(face:Face)=Uri.encode(face.name+"_"+face.version)
     private fun path(face:Face)=File(folder,key(face)+".png")
+
+    fun stageImages(face:BuiltInFace):List<Bitmap> = face.stages.indices.map { i ->
+        app.assets.open("${face.base}-$i.webp").use { checkNotNull(BitmapFactory.decodeStream(it)) }
+    }
 
     fun read(uri:Uri):FacePackage {
         val builtin=BuiltInFace.entries.firstOrNull { it.uri==uri }

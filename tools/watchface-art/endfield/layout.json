@@ -1,0 +1,128 @@
+{
+  "canvas": [
+    194,
+    368
+  ],
+  "factory": {
+    "artOffsetY": 43.056,
+    "heat": [
+      "idle.png",
+      "on.png"
+    ],
+    "chargeMilestones": [
+      0,
+      0.4,
+      0.6,
+      0.96,
+      1
+    ]
+  },
+  "placement": {
+    "unit": "px",
+    "clock": {
+      "hoursX": 15,
+      "minutesX": 107,
+      "colonCenterX": 97,
+      "digitScaleX": 1.055
+    },
+    "factory": {
+      "clockTop": 31,
+      "clockHeight": 41.5,
+      "batteryTopLeft": [
+        15,
+        82.5
+      ],
+      "temperatureCenter": [
+        148,
+        18
+      ],
+      "energyBarY": 301,
+      "kcalBaselineCenter": [
+        51,
+        351
+      ],
+      "heartBaselineCenter": [
+        143,
+        351
+      ],
+      "unitBaselineY": 320
+    },
+    "pool": {
+      "clockTop": 305,
+      "clockHeight": 45,
+      "batteryTopLeft": [
+        14,
+        278
+      ],
+      "temperatureCenter": [
+        154,
+        286
+      ],
+      "kcalBaselineCenter": [
+        51,
+        42.5
+      ],
+      "heartBaselineCenter": [
+        143,
+        42.5
+      ],
+      "unitBaselineY": 16
+    }
+  },
+  "pool": [
+    {
+      "time": "07:00–17:00",
+      "art": "steady.png",
+      "minuteColor": "#7adfff"
+    },
+    {
+      "time": "17:00–19:00",
+      "art": "watch.png",
+      "minuteColor": "#ffbd58"
+    },
+    {
+      "time": "19:00–21:00",
+      "art": "strain.png",
+      "minuteColor": "#ffa49b"
+    },
+    {
+      "time": "21:00–07:00",
+      "art": "critical.png",
+      "minuteColor": "#ff695a"
+    }
+  ],
+  "fields": [
+    "HH:mm",
+    "°C",
+    "battery %",
+    "KCAL",
+    "BPM"
+  ],
+  "sample": {
+    "temperature": 18,
+    "battery": 82,
+    "low": 20,
+    "heartRate": 76,
+    "exampleGoalKcal": 500
+  },
+  "numerals": {
+    "box": [
+      32,
+      50
+    ],
+    "advance": 36,
+    "fillRule": "evenodd",
+    "d": [
+      "M6 0H26L32 6V44L26 50H6L0 44V6ZM10 8L8 10V40L10 42H22L24 40V10L22 8Z",
+      "M4 9L15 0H23V42H30V50H4V42H14V12L4 19Z",
+      "M0 6L6 0H26L32 6V23L26 29H10L8 31V42H32V50H0V27L6 21H22L24 19V10L22 8H10L8 10V14H0Z",
+      "M0 0H26L32 6V21L28 25L32 29V44L26 50H0V42H22L24 40V31L22 29H8V21H22L24 19V10L22 8H0Z",
+      "M17 0H27V29H32V37H27V50H19V37H0V28ZM8 29H19V11Z",
+      "M0 0H32V8H8V20H26L32 26V44L26 50H0V42H22L24 40V30L22 28H0Z",
+      "M6 0H30V8H10L8 10V20H26L32 26V44L26 50H6L0 44V6ZM8 28V40L10 42H22L24 40V30L22 28Z",
+      "M0 0H32V8L16 50H7L23 8H0Z",
+      "M6 0H26L32 6V21L28 25L32 29V44L26 50H6L0 44V29L4 25L0 21V6ZM10 8L8 10V19L10 21H22L24 19V10L22 8ZM10 29L8 31V40L10 42H22L24 40V31L22 29Z",
+      "M6 0H26L32 6V44L26 50H2V42H22L24 40V30H6L0 24V6ZM10 8L8 10V20L10 22H24V10L22 8Z"
+    ]
+  }
+}

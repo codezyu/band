@@ -169,6 +169,24 @@ class WeatherAndFacesTest {
         assertEquals(listOf(3,3),device.listModes)
     }
 
+    @Test fun endfieldStagesShareOneInstallableFacePerTheme(){
+        val library=FaceLibrary(app)
+        for(face in listOf(BuiltInFace.FROSTWORKS,BuiltInFace.GLOW_POOL)){
+            val original=library.read(face.uri)
+            assertFalse(face.editable)
+            assertTrue(original.data.size in 1..819200)
+            val scenes=library.stageImages(face)
+            assertEquals(4,scenes.size)
+            assertEquals(4,face.stages.size)
+            for((i,scene) in scenes.withIndex()){
+                assertEquals(194,scene.width)
+                assertEquals(368,scene.height)
+                assertTrue(scenes.take(i).none { it.sameAs(scene) })
+            }
+            assertArrayEquals(original.data,library.read(face.uri).data)
+        }
+    }
+
     @Test fun builtInFacesHaveRealCoversAndEmbeddedThumbnailsAndCanBeRemembered(){
         val context=object:ContextWrapper(app){
             override fun getNoBackupFilesDir()=File(baseContext.cacheDir,"test-face")

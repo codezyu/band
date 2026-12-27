@@ -1,6 +1,7 @@
 package com.codezyu.band.ui
 
 import android.net.Uri
+import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -108,7 +109,9 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally,
                 verticalArrangement=Arrangement.spacedBy(12.dp)){
                 if(entry.cover.image!=null){
-                    FaceImage(entry.cover,143)
+                    val theme=BuiltInFace.entries.firstOrNull { it.uri==entry.uri && it.stages.isNotEmpty() }
+                    if(theme==null) FaceImage(entry.cover,143)
+                    else StagePreview(library,theme,entry.cover)
                     Caption("示例数据，实际显示以手环为准。")
                     if(entry.uri?.scheme=="asset") Caption("心率跟随手环监测模式刷新。气温需开启「天气同步」。")
                 }else Caption(if(face==null)"这个文件没有可用的预览图。" else "手环未提供预览图。切换后可在手环上查看。")
@@ -122,4 +125,17 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
             else if(face!=null && !face.current) TextButton({band.enqueue(DeviceEdit.ChangeFace(face,false));detail=null},enabled=ready){Text("使用")}
         },dismissButton={TextButton({detail=null}){Text("关闭")}})
     }
+}
+
+@Composable private fun StagePreview(library:FaceLibrary,theme:BuiltInFace,cover:FaceCover){
+    val images by produceState<List<Bitmap>>(emptyList(),library,theme) {
+        value=withContext(Dispatchers.IO){ library.stageImages(theme) }
+    }
+    var stage by remember(theme){ mutableIntStateOf(theme.initialStage) }
+    FaceImage(cover.copy(image=images.getOrNull(stage) ?: cover.image),143)
+    Segments(theme.stages.mapIndexed { i,label -> i to label },stage){stage=it}
+    val hint=if(theme==BuiltInFace.FROSTWORKS)
+        "预览按 500 千卡演示，实际充能跟随手环的热量目标。"
+    else listOf("07:00–17:00","17:00–19:00","19:00–21:00","21:00–次日 07:00")[stage]
+    Caption(hint)
 }

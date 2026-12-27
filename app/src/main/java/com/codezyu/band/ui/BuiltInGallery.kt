@@ -34,7 +34,7 @@ private data class Template(val cover:FaceCover,val custom:Boolean)
 private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
 
 @Composable internal fun BuiltInGallery(library:FaceLibrary,enabled:Boolean,preview:(FaceCover,Uri)->Unit){
-    var selected by rememberSaveable { mutableStateOf(BuiltInFace.FRONTIER) }
+    var selected by rememberSaveable { mutableStateOf(BuiltInFace.FROSTWORKS) }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -69,15 +69,16 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
             }
         }
     }
-    Section("内置表盘","华为手环 8")
+    Section("内置表盘","左右滑动 · ${BuiltInFace.entries.size} 款")
     CardBox(padding=12){
         if(options.isEmpty() || busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement=Arrangement.spacedBy(6.dp)){
             for(face in BuiltInFace.entries){
                 val template=options[face] ?: continue
                 val active=selected==face
                 val shape=RoundedCornerShape(16.dp)
-                Column(Modifier.weight(1f).clip(shape)
+                Column(Modifier.width(94.dp).clip(shape)
                     .background(if(active)accent.copy(alpha=.09f) else Color.Transparent)
                     .border(1.5.dp,if(active)accent else Color.Transparent,shape)
                     .selectable(active,enabled=!busy,role=Role.RadioButton){
@@ -94,7 +95,12 @@ private data class PhotoEdit(val photo:Bitmap,val layers:PhotoLayers)
             }
         }
         val choice=options[selected]
-        Caption("消耗千卡 · 心率 · 手环电量 · 气温",Modifier.padding(start=4.dp,top=12.dp,bottom=8.dp))
+        val feature=when(selected){
+            BuiltInFace.FROSTWORKS -> "随当天热量进度点亮传送桥、厂房和塔顶。"
+            BuiltInFace.GLOW_POOL -> "按手环时间切换，21 点全红，次日 7 点恢复。"
+            else -> "消耗千卡 · 心率 · 手环电量 · 气温"
+        }
+        Caption(feature,Modifier.padding(start=4.dp,top=12.dp,bottom=8.dp))
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             if(selected.editable) OutlinedButton({picker.launch(arrayOf("image/*"))},
                 Modifier.weight(1f),enabled=enabled && !busy){ Text("更换背景") }
