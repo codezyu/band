@@ -7,8 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -20,9 +18,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.codezyu.band.*
@@ -37,34 +33,6 @@ enum class Page(val title:String) {
     HEALTH("健康"),SLEEP("睡眠"),DEVICE("设备"),PAIR("添加手环"),METRIC(""),
     ALARMS("闹钟"),FACES("表盘"),MONITOR("健康监测"),WEAR("佩戴与提醒"),
     FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
-}
-
-enum class DeviceTab(val title:String,val icon:ImageVector) {
-    BAND("手环",Icons.Rounded.Watch), EARBUDS("耳机",Icons.Rounded.Headphones)
-}
-
-@Composable fun DeviceTabs(selected:DeviceTab,onSelect:(DeviceTab)->Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom=12.dp).selectableGroup()
-        .clip(RoundedCornerShape(16.dp)).background(mutedBox).padding(3.dp)){
-        DeviceTab.entries.forEach { tab->
-            val active=selected==tab
-            val color=if(active) accent else soft
-            Row(Modifier.weight(1f).heightIn(min=44.dp).clip(RoundedCornerShape(13.dp))
-                .background(if(active) scheme.surface else Color.Transparent)
-                .selectable(active,role=Role.Tab){onSelect(tab)},
-                horizontalArrangement=Arrangement.spacedBy(7.dp,Alignment.CenterHorizontally),
-                verticalAlignment=Alignment.CenterVertically){
-                Icon(tab.icon,null,Modifier.size(19.dp),tint=color)
-                Text(tab.title,color=color,fontSize=15.sp,fontWeight=if(active) FontWeight.Bold else FontWeight.Medium)
-            }
-        }
-    }
-}
-
-@Composable fun AppLinks(go:(Page)->Unit){
-    LineItem("应用更新","Band ${BuildConfig.VERSION_NAME}",Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
-    DividerLine()
-    LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
 }
 
 @Composable fun Status(s:BandState){
@@ -155,7 +123,9 @@ enum class DeviceTab(val title:String,val icon:ImageVector) {
         DividerLine()
         LineItem("数据管理","导出、备份、恢复与只读授权",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
         DividerLine()
-        AppLinks(go)
+        LineItem("应用更新","Band ${BuildConfig.VERSION_NAME}",Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
+        DividerLine()
+        LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
     }
     if(s.address!=null){
         TextButton({confirmForget=true},enabled=!s.occupied,modifier=Modifier.fillMaxWidth()){Text("移除本机配对",color=scheme.error)}
@@ -353,12 +323,12 @@ enum class DeviceTab(val title:String,val icon:ImageVector) {
 @Composable fun AboutPage(){
     CardBox{
         Text("Band",fontSize=30.sp,color=accent,fontWeight=FontWeight.Bold)
-        Caption("v${BuildConfig.VERSION_NAME}  ·  华为手环 8 与 OPPO Enco R4")
-        Caption("独立开源客户端，与华为和 OPPO 没有隶属关系。无需账号及 HMS Core。健康测量仅供个人参考。",Modifier.padding(top=14.dp))
+        Caption("v${BuildConfig.VERSION_NAME}  ·  适用于华为手环 8")
+        Caption("独立开源客户端，与华为没有隶属关系。无需账号及 HMS Core。健康测量仅供个人参考。",Modifier.padding(top=14.dp))
     }
     Section("数据与权限")
     CardBox{
-        Caption("蓝牙权限用于搜索和管理手环，以及连接系统已配对的 Enco R4。Android 11 及以下扫描手环时需要位置权限。耳机控制不使用定位。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
+        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
         Caption("启用天气同步后，Band 使用手机大致位置向 Open-Meteo 查询天气，不保存经纬度。后台定位可单独授权。天气查询不包含健康记录或设备标识。",Modifier.padding(top=10.dp))
         Caption("健康数据仅保存在手机上。除天气同步外，仅在手动更新应用时联网。安装权限用于更新。移除应用前请先备份。",Modifier.padding(top=10.dp))
     }
