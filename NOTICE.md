@@ -53,6 +53,13 @@ to package the design. The editor itself is not bundled in the application.
 
 ## Other software
 
+The Enco R4 client was written for Band using the public OPPO wire-format notes and
+model identifiers documented in QuickBuds v7.0.1 (https://github.com/spizganed/QuickBuds/blob/v7.0.1/docs/OPPO-PROTOCOL.md
+and https://github.com/spizganed/QuickBuds/blob/v7.0.1/app/src/main/assets/models.json),
+and the device capabilities listed by OppoPodsManager
+(https://github.com/Zhaoyi-ya/OppoPodsManager/blob/main/Assets/Oplus/Data/DeviceModels.json).
+No vendor firmware, audio or product images are bundled. OPPO and Enco identify the compatible earphones.
+
 Gradle wrapper, AndroidX, Jetpack Compose, Kotlin and Material icons are distributed under
 Apache-2.0. Rust dependencies are pinned in core/Cargo.lock. SQLite is in the public domain.
 Android and Huawei product names identify compatible devices only.

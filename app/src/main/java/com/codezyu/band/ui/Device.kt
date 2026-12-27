@@ -32,7 +32,7 @@ import java.time.LocalTime
 enum class Page(val title:String) {
     HEALTH("健康"),SLEEP("睡眠"),DEVICE("设备"),PAIR("添加手环"),METRIC(""),
     ALARMS("闹钟"),FACES("表盘"),MONITOR("健康监测"),WEAR("佩戴与提醒"),
-    FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
+    ENCO("OPPO Enco R4"),FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
 }
 
 @Composable fun Status(s:BandState){
@@ -91,6 +91,9 @@ enum class Page(val title:String) {
         }
     }
     Status(s)
+    CardBox(padding=0){
+        LineItem("OPPO Enco R4","电量、音效、手势和查找耳机",Icons.Rounded.Headphones,click={go(Page.ENCO)})
+    }
     if(s.address!=null){
         Section("手环控制")
         CardBox(padding=0){
@@ -323,12 +326,12 @@ enum class Page(val title:String) {
 @Composable fun AboutPage(){
     CardBox{
         Text("Band",fontSize=30.sp,color=accent,fontWeight=FontWeight.Bold)
-        Caption("v${BuildConfig.VERSION_NAME}  ·  适用于华为手环 8")
-        Caption("独立开源客户端，与华为没有隶属关系。无需账号及 HMS Core。健康测量仅供个人参考。",Modifier.padding(top=14.dp))
+        Caption("v${BuildConfig.VERSION_NAME}  ·  华为手环 8 与 OPPO Enco R4")
+        Caption("独立开源客户端，与华为和 OPPO 没有隶属关系。无需账号及 HMS Core。健康测量仅供个人参考。",Modifier.padding(top=14.dp))
     }
     Section("数据与权限")
     CardBox{
-        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
+        Caption("蓝牙权限用于搜索和管理手环，以及连接系统已配对的 Enco R4。Android 11 及以下扫描手环时需要位置权限。耳机控制不使用定位。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
         Caption("启用天气同步后，Band 使用手机大致位置向 Open-Meteo 查询天气，不保存经纬度。后台定位可单独授权。天气查询不包含健康记录或设备标识。",Modifier.padding(top=10.dp))
         Caption("健康数据仅保存在手机上。除天气同步外，仅在手动更新应用时联网。安装权限用于更新。移除应用前请先备份。",Modifier.padding(top=10.dp))
     }
