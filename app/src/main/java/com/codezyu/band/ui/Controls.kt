@@ -102,6 +102,7 @@ private fun description(key:Setting,value:SettingValue?):String{
                     PickTime(v.from,"每天开始"){v=v.copy(from=it)}
                     PickTime(v.to,"结束"){v=v.copy(to=it)}
                 }
+                if(key==Setting.HIGH || key==Setting.LOW) Caption("这是非活动状态下的心率提醒，运动心率上限单独设置。")
                 if(key==Setting.STRESS) Caption("开启前需要已同步的手环压力校准数据。")
                 if(key==Setting.DND) Caption("写入后会替换手环上的第一条勿扰时段。")
                 if(key==Setting.REALTIME) Caption("更密集的测量可能缩短手环续航。")

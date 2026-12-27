@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
@@ -31,7 +32,7 @@ import java.time.LocalTime
 enum class Page(val title:String) {
     HEALTH("健康"),SLEEP("睡眠"),DEVICE("设备"),PAIR("添加手环"),METRIC(""),
     ALARMS("闹钟"),FACES("表盘"),MONITOR("健康监测"),WEAR("佩戴与提醒"),
-    DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
+    FORWARD("通知转发"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
 }
 
 @Composable fun Status(s:BandState){
@@ -60,6 +61,7 @@ enum class Page(val title:String) {
 
 @Composable fun Device(band:Band,s:BandState,go:(Page)->Unit,sync:()->Unit){
     var confirmForget by remember { mutableStateOf(false) }
+    val alerts by band.forwarding.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     if(s.address==null) PairCard{go(Page.PAIR)}
     else {
@@ -70,7 +72,7 @@ enum class Page(val title:String) {
                     Text(s.name,fontWeight=FontWeight.Bold,color=ink,fontSize=19.sp)
                     Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(vertical=6.dp)){
                         Box(Modifier.size(8.dp).background(if(s.connected)tint(Mint) else soft,CircleShape))
-                        Caption(if(s.connected)"  已连接" else "  已配对 · 按需连接")
+                        Caption(when {alerts.connected->"  已连接 · 通知转发中";s.connected->"  已连接";else->"  已配对 · 按需连接"})
                         s.power?.let {Caption("   电量 $it%",color=tint(Mint))}
                     }
                     Caption("上次同步  ${syncLabel(s.synced)}")
@@ -101,6 +103,8 @@ enum class Page(val title:String) {
     }
     Section("本机设置")
     CardBox(padding=0){
+        LineItem("通知转发",alerts.description,Icons.Rounded.NotificationsActive,tint(Color(0xFFD48325)),click={go(Page.FORWARD)})
+        DividerLine()
         LineItem("同步方式",if(s.period==0)"关闭定时同步" else "约每 ${s.period} 小时同步",Icons.Rounded.Sync,click={go(Page.SYNC)})
         DividerLine()
         LineItem("数据管理","导出、备份、恢复与只读授权",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
@@ -147,7 +151,7 @@ enum class Page(val title:String) {
 
 @Composable fun SyncPage(band:Band,s:BandState) {
     CardBox(padding=0){
-        LineItem("打开时同步","距上次成功同步超过 15 分钟时连接",tail={
+        LineItem("打开时同步","上次活动同步超过 15 分钟后增量读取",tail={
             Switch(s.onOpen,{band.options(onOpen=it)})
         })
     }
@@ -160,7 +164,7 @@ enum class Page(val title:String) {
             })
         }
     }
-    Caption("同步结束后断开蓝牙。系统省电策略可能推迟定时任务，早晨打开 Band 可立即手动同步。",Modifier.padding(horizontal=5.dp))
+    Caption("通常在同步后断开蓝牙。开启通知转发时保持连接。系统省电策略可能推迟定时任务。",Modifier.padding(horizontal=5.dp))
 }
 
 @Composable fun DataPage(band:Band,s:BandState) {
@@ -290,7 +294,7 @@ enum class Page(val title:String) {
     }
     Section("数据与权限")
     CardBox{
-        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。Band 不采集位置，不转发消息。")
+        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。Band 不采集位置。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
         Caption("健康数据仅保存在手机上。联网和安装权限仅用于手动更新。移除应用前请先备份。",Modifier.padding(top=10.dp))
     }
     Section("开源许可")

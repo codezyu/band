@@ -77,6 +77,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
     val lifecycle=LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {
         val observer=LifecycleEventObserver { _,event->
+            if(event==Lifecycle.Event.ON_RESUME) band.forwarding.refresh()
             if(event==Lifecycle.Event.ON_START){
                 val today=LocalDate.now().toEpochDay()
                 if(dayNumber==previousToday) dayNumber=today
@@ -118,7 +119,8 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                     }
                 }
                 key(page,metric){
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
+                    if(page==Page.FORWARD) ForwardingPage(band)
+                    else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
                         verticalArrangement=Arrangement.spacedBy(12.dp)){
                         if(page in listOf(Page.HEALTH,Page.SLEEP,Page.METRIC)){
                             DayBar(day){dayNumber=it.toEpochDay()}

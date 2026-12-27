@@ -152,6 +152,8 @@ private class GattLink : BluetoothGattCallback(),BandLink {
 
     override suspend fun read()=inbox.receive()
 
+    override suspend fun awaitDisconnect() = disconnected.await()
+
     override suspend fun disconnect() {
         try {
             if(!disconnected.isCompleted && runCatching { gatt.disconnect() }.isSuccess) {

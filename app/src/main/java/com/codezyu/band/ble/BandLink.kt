@@ -13,6 +13,7 @@ interface BandLink : AutoCloseable {
     suspend fun send(bytes: ByteArray, maxBlock: Int)
     suspend fun read(): ByteArray
     suspend fun disconnect() = close()
+    suspend fun awaitDisconnect():Unit = kotlinx.coroutines.awaitCancellation()
 }
 
 /** GATT notifications may split frames, or combine the end of one frame and the start of the next.

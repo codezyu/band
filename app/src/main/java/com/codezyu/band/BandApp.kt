@@ -9,6 +9,8 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.codezyu.band.alerts.Forwarding
+import com.codezyu.band.alerts.configureNotices
 import com.codezyu.band.ble.*
 import com.codezyu.band.data.HealthStore
 import com.codezyu.band.wire.GB
@@ -23,7 +25,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -62,7 +63,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     private val pair=app.getSharedPreferences("device",Context.MODE_PRIVATE)
     val store=HealthStore(app)
     private val ble=AndroidBle(app)
-    private val lock=Mutex()
+    private val sessions=SessionGate<Session>()
+    val forwarding by lazy { Forwarding(app,this) }
     private val current=MutableStateFlow(readState())
     val state=current.asStateFlow()
     init {
@@ -117,29 +119,51 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         return PairIdentity(address,client,androidId,pair.getString("key",null)?.let(GB::hexStringToByteArray))
     }
 
-    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, action:suspend Session.()->String) = withContext(Dispatchers.IO) {
-        val address=chosen?.address ?: state.value.address ?: return@withContext
-        // User changes wait for an existing health sync, even if their screen has gone away.
-        if(editing) lock.lock() else if(!lock.tryLock()) return@withContext
-        current.update {it.copy(busy=true,failed=false,message="正在连接手环…",found=emptyList())}
+    private suspend fun <T> openSession(chosen:Peripheral?, reconnect:Boolean,
+                                         action:suspend Session.()->T):T {
+        val address=chosen?.address ?: state.value.address ?: throw BandError("请先连接手环")
+        val identity=identity(address)
+        val first=chosen!=null && pair.getString("address",null)!=address
+        val onProgress:(String)->Unit={ if(state.value.busy) report(it) }
+        return withBandLink(identity,{ble.connect(address)},onProgress,reconnect && !first) { session,params ->
+            session.pair(first,android.os.Build.MODEL,params)
+            val token=identity.secretKey ?: throw BandError("配对未完成，请在手环上确认")
+            pair.edit().putString("address",address).putString("key",GB.hexdump(token))
+                .apply { if(chosen!=null) putString("name",chosen.name) }.commit()
+            current.update { it.copy(address=address, name=chosen?.name?:it.name,connected=true) }
+            if(chosen!=null) schedule()
+            session.identify()
+            val features=session.commands.flatMap { (s,commands)->commands.map { s*256+it } }.toSet()
+            pair.edit().putStringSet("features",features.map { it.toString() }.toSet())
+                .putInt("power",session.power ?: -1).putString("firmware",session.firmware)
+                .putBoolean("find",session.hasExtension(79)).apply()
+            current.update {it.copy(power=session.power,firmware=session.firmware,features=features,find=session.hasExtension(79))}
+            session.action()
+        }
+    }
+
+    internal suspend fun holdForNotifications(run:suspend (Session,Int)->Unit) {
+        var limit=0
+        sessions.retain(open={hold->
+            try {
+                openSession(null,true) {
+                    limit=configureNotices()
+                    hold(this)
+                }
+            } finally { current.update { it.copy(connected=false) } }
+        },untilClosed={ session-> run(session,limit) })
+    }
+
+    internal suspend fun onRetainedLink(action:suspend Session.()->Unit) {
+        sessions.access { live-> live?.action() }
+    }
+
+    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, action:suspend Session.()->String) =
+        withContext(Dispatchers.IO) { sessions.access { live->
+        if(chosen==null && state.value.address==null) return@access
+        current.update {it.copy(busy=true,failed=false,message=if(live!=null)"正在处理…" else "正在连接手环…",found=emptyList())}
         try {
-            val id=identity(address)
-            val first=chosen!=null && pair.getString("address",null)!=address
-            val message=withBandLink(id,{ble.connect(address)},::report,reconnect=editing && !first) { session,params ->
-                session.pair(first,android.os.Build.MODEL,params)
-                val token=id.secretKey ?: throw BandError("配对未完成，请在手环上确认")
-                pair.edit().putString("address",address).putString("key",GB.hexdump(token))
-                    .apply { if(chosen!=null) putString("name",chosen.name) }.commit()
-                current.update { it.copy(address=address, name=chosen?.name?:it.name,connected=true) }
-                if(chosen!=null) schedule()
-                session.identify()
-                val features=session.commands.flatMap { (s,commands)->commands.map { s*256+it } }.toSet()
-                pair.edit().putStringSet("features",features.map { it.toString() }.toSet())
-                    .putInt("power",session.power ?: -1).putString("firmware",session.firmware)
-                    .putBoolean("find",session.hasExtension(79)).apply()
-                current.update {it.copy(power=session.power,firmware=session.firmware,features=features,find=session.hasExtension(79))}
-                session.action()
-            }
+            val message=if(live==null) openSession(chosen,editing,action) else live.action()
             feedback(message)
         } catch(e:CancellationException) {
             if(editing) resetActive()
@@ -156,14 +180,13 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             if(editing) completeEdit(text)
             feedback(text,true)
         } finally {
-            current.update {it.copy(busy=false,connected=false,holdingLink=false)}
-            lock.unlock()
+            current.update {it.copy(busy=false,connected=live!=null,holdingLink=false)}
         }
-    }
+    } }
 
     suspend fun sync(chosen:Peripheral?=null)=perform(chosen) {
         val missing=fetchHealth(store)
-        if(missing.isEmpty()) "同步完成 · 已断开以节省电量" else "部分完成，未读取${missing.joinToString("、")}"
+        if(missing.isEmpty()) "同步完成" else "部分完成，未读取${missing.joinToString("、")}"
     }
     @Synchronized fun enqueue(edit:DeviceEdit) {
         val old=current.value
@@ -212,7 +235,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
 
     internal suspend fun applyPending() {
         while(state.value.address!=null && state.value.edits.pending.isNotEmpty()) {
-            perform(editing=true) { sendPending(this,idleMillis=5000L) }
+            perform(editing=true) { sendPending(this,idleMillis=if(forwarding.connected) 0 else 5000L) }
         }
     }
 
@@ -296,6 +319,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     }
     @Synchronized fun forget(){
         if(current.value.occupied) return
+        forwarding.disable()
         pair.edit().clear().apply()
         store.calibration=null
         current.value=readState()

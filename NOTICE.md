@@ -37,6 +37,10 @@ Additional source credits from the same release, including the utility methods c
 
 Adapted upstream protocol fixtures in app/src/test retain their individual copyright notices.
 
+The notification encoding in alerts/BandNotice.kt was adapted from Gadgetbridge
+Notifications.java and SendNotificationRequest.java (Copyright 2024 Damien Gaignon, Martin.JM
+and the upstream contributors). Only one-way application notifications are supported.
+
 ## Other software
 
 Gradle wrapper, AndroidX, Jetpack Compose, Kotlin and Material icons are distributed under
