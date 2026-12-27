@@ -127,13 +127,13 @@ public class Watchface {
         public static final byte id = 0x02;
 
         public static class Request extends HuaweiPacket {
-            public Request(ParamsProvider paramsProvider) {
+            public Request(ParamsProvider paramsProvider, byte serverMode) {
                 super(paramsProvider);
                 this.serviceId = Watchface.id;
                 this.commandId = id;
                 this.tlv = new HuaweiTLV()
                         .put(0x01)
-                        .put(0x06, (byte) 0x03); //3 - overseas non-test, 2 - test, 1 -null?
+                        .put(0x06, serverMode);
             }
         }
 

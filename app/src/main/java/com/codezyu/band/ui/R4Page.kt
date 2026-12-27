@@ -41,7 +41,7 @@ import com.codezyu.band.enco.*
         TextButton(link::disconnect,Modifier.fillMaxWidth(),enabled=!buds.ringing){
             Text("断开控制连接")
         }
-        Caption("离开页面后会关闭耳机控制连接，不断开手机的蓝牙音频或手环连接。")
+        Caption("切换到手环或离开此页时会关闭耳机控制连接，蓝牙音频和手环连接不受影响。")
         return
     }
     CardBox {
@@ -99,7 +99,7 @@ import com.codezyu.band.enco.*
     val ready=!buds.busy && !buds.ringing
     CardBox {
         Row(verticalAlignment=Alignment.CenterVertically){
-            Text("耳机电量",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=18.sp,color=ink)
+            Text("OPPO Enco R4",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=18.sp,color=ink)
             TextButton({submit(EarAction.Refresh)},enabled=ready){Text("刷新")}
         }
         Row(Modifier.fillMaxWidth().padding(vertical=9.dp),horizontalArrangement=Arrangement.SpaceBetween){

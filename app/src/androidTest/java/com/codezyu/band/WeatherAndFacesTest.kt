@@ -24,6 +24,10 @@ class WeatherAndFacesTest {
         private val peer=HuaweiPacket.ParamsProvider().apply {secretKey=ByteArray(16){it.toByte()}}
         private val frames=Frames(peer)
         val sent=mutableListOf<HuaweiPacket>()
+        val listErrors=mutableMapOf<Int,Int>()
+        var rejectNames=false
+        val listModes get()=sent.filter { it.serviceId.toInt()==0x27 && it.commandId.toInt()==2 }
+            .map { it.tlv.getByte(6).toInt() }
         val session=Session(this,identity) {}
         init { identity.params.secretKey=peer.secretKey }
         override suspend fun send(bytes:ByteArray,maxBlock:Int) { sent.addAll(frames.accept(bytes)) }
@@ -33,9 +37,12 @@ class WeatherAndFacesTest {
                 15 to 9 -> HuaweiTLV().put(127,100003)
                 15 to 2 -> HuaweiTLV().put(1,0x79.toByte())
                 15 to 6 -> HuaweiTLV().put(1,7.toShort())
-                39 to 2 -> HuaweiTLV().put(0x81,HuaweiTLV().put(0x82,
-                    HuaweiTLV().put(3,"000002345").put(4,"1.0.0").put(5,3.toByte())))
-                39 to 6 -> HuaweiTLV().put(0x82,HuaweiTLV().put(0x83,
+                39 to 1 -> HuaweiTLV().put(1,"2.0").put(2,194).put(3,368)
+                    .put(4,1.toByte()).put(5,1.toByte())
+                39 to 2 -> listErrors[command.tlv.getByte(6).toInt()]?.let { HuaweiTLV().put(127,it) }
+                    ?: HuaweiTLV().put(0x81,HuaweiTLV().put(0x82,
+                        HuaweiTLV().put(3,"000002345").put(4,"1.0.0").put(5,3.toByte())))
+                39 to 6 -> if(rejectNames) HuaweiTLV().put(127,0x186a4) else HuaweiTLV().put(0x82,HuaweiTLV().put(0x83,
                     HuaweiTLV().put(4,"000002345").put(5,"测试表盘")))
                 else -> HuaweiTLV().put(127,100000)
             }
@@ -78,10 +85,53 @@ class WeatherAndFacesTest {
     @Test fun nameLookupKeepsTheIdentifierAndDeviceFlags()=runBlocking {
         val device=PeripheralFixture()
         val face=device.session.faces().single()
+        assertEquals(listOf(3),device.listModes)
         assertEquals("000002345",face.name)
         assertEquals("测试表盘",face.title)
         assertTrue(face.current && face.factory)
         assertEquals("000002345",device.sent.last().tlv.getObject(0x82).getObject(0x83).getString(4))
+    }
+
+    @Test fun rejectedFaceListUsesOtherProductionModeOnlyForThisSession()=runBlocking {
+        val device=PeripheralFixture()
+        device.session.commands[0x27]=setOf(1)
+        device.listErrors[3]=0x186a4
+        repeat(2) {
+            val face=device.session.faces().single()
+            assertEquals("测试表盘",face.title)
+            assertTrue(face.current && face.factory)
+        }
+        assertTrue(device.sent.all { it.serviceId.toInt()==0x27 })
+        assertEquals(listOf(1,2,2,6,2,6),device.sent.map { it.commandId.toInt() })
+        assertEquals(listOf(3,1,1),device.listModes)
+        val next=PeripheralFixture()
+        next.session.faces()
+        assertEquals(listOf(3),next.listModes)
+    }
+
+    @Test fun listRefusalDoesNotLoopOrMasqueradeAsAnEmptyList()=runBlocking {
+        val device=PeripheralFixture()
+        device.listErrors[3]=0x186a4
+        device.listErrors[1]=0x186a4
+        val error=runCatching { device.session.faces() }.exceptionOrNull()
+        assertTrue(error is BandError && error.message.orEmpty().contains("27/02 · 186A4"))
+        assertEquals(listOf(3,1),device.listModes)
+        assertEquals(2,device.sent.size)
+    }
+
+    @Test fun otherErrorsAndOptionalNameFailuresDoNotRetryTheList()=runBlocking {
+        val device=PeripheralFixture()
+        device.listErrors[3]=0x186a3
+        val error=runCatching { device.session.faces() }.exceptionOrNull()
+        assertTrue(error is CommandRejected && error.status==0x186a3)
+        assertEquals(1,device.sent.size)
+        device.listErrors.clear()
+        device.rejectNames=true
+        val face=device.session.faces().single()
+        assertEquals("000002345",face.name)
+        assertNull(face.title)
+        assertTrue(face.current && face.factory)
+        assertEquals(listOf(3,3),device.listModes)
     }
 
     @Test fun spectrumHasRealCoverAndEmbeddedThumbnailAndCanBeRemembered(){

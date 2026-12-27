@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
@@ -18,7 +20,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.codezyu.band.*
@@ -32,7 +36,35 @@ import java.time.LocalTime
 enum class Page(val title:String) {
     HEALTH("健康"),SLEEP("睡眠"),DEVICE("设备"),PAIR("添加手环"),METRIC(""),
     ALARMS("闹钟"),FACES("表盘"),MONITOR("健康监测"),WEAR("佩戴与提醒"),
-    ENCO("OPPO Enco R4"),FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
+    FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
+}
+
+enum class DeviceTab(val title:String,val icon:ImageVector) {
+    BAND("手环",Icons.Rounded.Watch), EARBUDS("耳机",Icons.Rounded.Headphones)
+}
+
+@Composable fun DeviceTabs(selected:DeviceTab,onSelect:(DeviceTab)->Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom=12.dp).selectableGroup()
+        .clip(RoundedCornerShape(16.dp)).background(mutedBox).padding(3.dp)){
+        DeviceTab.entries.forEach { tab->
+            val active=selected==tab
+            val color=if(active) accent else soft
+            Row(Modifier.weight(1f).heightIn(min=44.dp).clip(RoundedCornerShape(13.dp))
+                .background(if(active) scheme.surface else Color.Transparent)
+                .selectable(active,role=Role.Tab){onSelect(tab)},
+                horizontalArrangement=Arrangement.spacedBy(7.dp,Alignment.CenterHorizontally),
+                verticalAlignment=Alignment.CenterVertically){
+                Icon(tab.icon,null,Modifier.size(19.dp),tint=color)
+                Text(tab.title,color=color,fontSize=15.sp,fontWeight=if(active) FontWeight.Bold else FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable fun AppLinks(go:(Page)->Unit){
+    LineItem("应用更新","Band ${BuildConfig.VERSION_NAME}",Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
+    DividerLine()
+    LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
 }
 
 @Composable fun Status(s:BandState){
@@ -91,9 +123,6 @@ enum class Page(val title:String) {
         }
     }
     Status(s)
-    CardBox(padding=0){
-        LineItem("OPPO Enco R4","电量、音效、手势和查找耳机",Icons.Rounded.Headphones,click={go(Page.ENCO)})
-    }
     if(s.address!=null){
         Section("手环控制")
         CardBox(padding=0){
@@ -126,9 +155,7 @@ enum class Page(val title:String) {
         DividerLine()
         LineItem("数据管理","导出、备份、恢复与只读授权",Icons.Rounded.Storage,tint(Mint),click={go(Page.DATA)})
         DividerLine()
-        LineItem("应用更新","Band ${BuildConfig.VERSION_NAME}",Icons.Rounded.SystemUpdateAlt,click={go(Page.UPDATE)})
-        DividerLine()
-        LineItem("关于 Band",icon=Icons.Rounded.Info,color=soft,click={go(Page.ABOUT)})
+        AppLinks(go)
     }
     if(s.address!=null){
         TextButton({confirmForget=true},enabled=!s.occupied,modifier=Modifier.fillMaxWidth()){Text("移除本机配对",color=scheme.error)}

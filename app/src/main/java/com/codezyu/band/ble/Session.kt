@@ -11,6 +11,9 @@ import java.io.IOException
 
 open class BandError(message:String):IOException(message)
 
+internal class CommandRejected(val service:Int,val command:Int,val status:Int):
+    BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
+
 internal class LinkTimeout:BandError("读取连接参数超时（01/01），请将手环靠近手机并确认其他运动应用已断开。")
 
 /** Only the read-only link probe may be repeated. Authentication and writes are outside its retry. */
@@ -57,6 +60,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
     var extensions=byteArrayOf()
     var sleepFileV2=false
     var stressFileV2=false
+    internal var watchfaceListMode:Byte?=null
     fun hasExtension(n:Int) = ((extensions.getOrNull(n/8)?.toInt() ?: 0) and (1 shl (n%8))) != 0
     var power: Int?=null
         private set
@@ -92,7 +96,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         val status=result.tlv?.getAsInteger(0x7f,-1) ?: -1
         val weatherReady=service==0x0f && command==9 && status==0x000186a3
         if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && !weatherReady && result !is DeviceConfig.SecurityNegotiation.Response)
-            throw BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
+            throw CommandRejected(service,command,status)
         result.parseTlv()
         return result
     }

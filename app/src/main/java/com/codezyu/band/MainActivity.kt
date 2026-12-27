@@ -42,6 +42,8 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
     val s by band.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     var page by rememberSaveable{ mutableStateOf(Page.HEALTH) }
+    var deviceTab by rememberSaveable { mutableStateOf(DeviceTab.BAND) }
+    val showingEarbuds=page==Page.DEVICE && deviceTab==DeviceTab.EARBUDS
     var dayNumber by rememberSaveable{mutableLongStateOf(LocalDate.now().toEpochDay())}
     var metric by rememberSaveable{mutableStateOf("hr")}
     val day=LocalDate.ofEpochDay(dayNumber)
@@ -51,6 +53,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
     var scanJob by remember {mutableStateOf<Job?>(null)}
     fun go(p:Page){
         if (page==Page.PAIR && p!=page) scanJob?.cancel()
+        if (p==Page.PAIR) deviceTab=DeviceTab.BAND
         page=p
     }
     fun back() { go(if(page==Page.METRIC || page in sections) Page.HEALTH else Page.DEVICE) }
@@ -122,7 +125,8 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                         }
                     }
                 }
-                key(page,metric){
+                if(page==Page.DEVICE) DeviceTabs(deviceTab){deviceTab=it}
+                key(page,metric,deviceTab){
                     if(page==Page.FORWARD) ForwardingPage(band)
                     else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
                         verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -138,7 +142,10 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                                 else->MetricDetail(snap,currentMetric)
                             }
                         }else when(page){
-                            Page.DEVICE->Device(band,s,::go){connect(false)}
+                            Page.DEVICE->if(showingEarbuds){
+                                R4Page()
+                                CardBox(padding=0){AppLinks(::go)}
+                            }else Device(band,s,::go){connect(false)}
                             Page.PAIR->PairPage(s,{connect(true)}){d->
                                 job=scope.launch {
                                     scanJob?.cancelAndJoin()
@@ -149,7 +156,6 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                             Page.MONITOR,Page.WEAR->Controls(band,s,page==Page.MONITOR)
                             Page.ALARMS->AlarmPage(band,s)
                             Page.FACES->FacesPage(band,s)
-                            Page.ENCO->R4Page()
                             Page.WEATHER->WeatherPage(band,s){scope.launch { band.updateWeather() }}
                             Page.DATA->DataPage(band,s)
                             Page.SYNC->SyncPage(band,s)
@@ -157,7 +163,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                             Page.ABOUT->AboutPage()
                             else->Unit
                         }
-                        if(s.busy && job?.isActive==true) TextButton({job?.cancel()},Modifier.fillMaxWidth()){Text("停止本次连接")}
+                        if(!showingEarbuds && s.busy && job?.isActive==true) TextButton({job?.cancel()},Modifier.fillMaxWidth()){Text("停止本次连接")}
                     }
                 }
             }

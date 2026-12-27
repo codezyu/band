@@ -89,8 +89,28 @@ suspend fun Session.find(start:Boolean) {
     send(command.serialize())
 }
 
+private suspend fun Session.readFaceList():Watchface.DeviceWatchInfo.Response {
+    // Ask for watchface parameters only when this connection first needs the list.
+    if(watchfaceListMode==null && supports(0x27,1)) {
+        optional { ask(Watchface.WatchfaceParams.Request(params),2500) }
+    }
+    // Production list requests use tag 06 = 3 or 1. Remember only a mode the band accepted.
+    var mode:Byte=watchfaceListMode ?: 3
+    while(true) {
+        try {
+            val reply=ask(Watchface.DeviceWatchInfo.Request(params,mode)) as Watchface.DeviceWatchInfo.Response
+            watchfaceListMode=mode
+            return reply
+        } catch(e:CommandRejected) {
+            if(e.service!=0x27 || e.command!=2 || e.status!=0x186a4) throw e
+            if(mode.toInt()==1) throw BandError("手环拒绝读取已安装的表盘（27/02 · 186A4）。仍可预览光谱和本地表盘。")
+            mode=1
+        }
+    }
+}
+
 suspend fun Session.faces():List<Face>{
-    val reply=ask(Watchface.DeviceWatchInfo.Request(params)) as Watchface.DeviceWatchInfo.Response
+    val reply=readFaceList()
     val installed=reply.watchfaceInfoList
     if(installed.isEmpty()) return emptyList()
     val names=optional {
