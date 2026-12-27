@@ -3,11 +3,48 @@
 package com.codezyu.band.ble
 
 import com.codezyu.band.wire.*
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
-class BandError(message:String):IOException(message)
+open class BandError(message:String):IOException(message)
+
+internal class LinkTimeout:BandError("读取连接参数超时（01/01），请将手环靠近手机并确认其他运动应用已断开。")
+
+/** Only the read-only link probe may be repeated. Authentication and writes are outside its retry. */
+internal suspend fun <T> withBandLink(
+    identity:PairIdentity,
+    connect:suspend ()->BandLink,
+    report:(String)->Unit,
+    reconnect:Boolean,
+    action:suspend (Session, DeviceConfig.LinkParams.Response)->T
+):T {
+    var retry=false
+    while(true) {
+        if(retry){
+            report("手环尚未响应，正在重新连接…")
+            delay(450)
+        }
+        val link=connect()
+        try {
+            val session=Session(link,identity,report)
+            val info=try {
+                val wait=if(!reconnect) 15000L else if(retry) 10000L else 5000L
+                session.ask(DeviceConfig.LinkParams.Request(session.params,GB.HuaweiDeviceType.BLE),wait)
+                    as DeviceConfig.LinkParams.Response
+            } catch(e:LinkTimeout) {
+                if(!reconnect || retry) throw e
+                retry=true
+                continue
+            }
+            return action(session,info)
+        } finally {
+            withContext(NonCancellable){ link.disconnect() }
+        }
+    }
+}
 
 class Session(val link:BandLink, val identity:PairIdentity, val report:(String)->Unit) {
     val params: HuaweiPacket.ParamsProvider = identity.params
@@ -47,7 +84,8 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
                 message=next()
             }
             message
-        } ?: throw BandError("手环响应超时（%02X/%02X）".format(service,command))
+        } ?: if(service==1 && command==1) throw LinkTimeout()
+             else throw BandError("手环响应超时（%02X/%02X）".format(service,command))
         val status=result.tlv?.getAsInteger(0x7f,-1) ?: -1
         if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && result !is DeviceConfig.SecurityNegotiation.Response)
             throw BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
@@ -70,9 +108,8 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         }
     }
 
-    suspend fun pair(first:Boolean,phoneModel:String) {
+    suspend fun pair(first:Boolean,phoneModel:String,info:DeviceConfig.LinkParams.Response) {
         report(if(first) "请在手环上确认配对" else "正在验证配对")
-        val info=ask(DeviceConfig.LinkParams.Request(params, GB.HuaweiDeviceType.BLE),15000) as DeviceConfig.LinkParams.Response
         params.deviceSupportType=info.deviceSupportType
         params.sliceSize=info.sliceSize.toInt() and 0xffff
         params.mtu=info.mtu.toInt() and 0xffff

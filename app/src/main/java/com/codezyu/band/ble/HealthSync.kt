@@ -135,12 +135,30 @@ private suspend fun Session.pages(store:HealthStore,sleep:Boolean,start:Int,end:
     }
 }
 
+internal data class SyncWindows(val activity:Int,val sleep:Int,val sleepFile:Int,val stress:Int)
+
+internal fun syncWindows(end:Int, heads:JSONObject, checkedActivity:Long, lastComplete:Long):SyncWindows {
+    // Page timestamps are in seconds. Repeat the last minute so a partial sample can be replaced.
+    val initial=end-3*86400
+    val oldest=end-7*86400
+    fun resume(value:Int, fallback:Int):Int = if(value in 1..end) maxOf(oldest,value) else fallback
+    val checked=resume((checkedActivity/1000).toInt(),initial)
+    val complete=resume((lastComplete/1000).toInt(),initial)
+    val minute=resume(heads.optInt("activity"),checked)
+    // Legacy sleep pages and the optional TruSleep files have independent clocks.
+    // When there is no record yet, let the band return a night that started before yesterday's sync.
+    val noSleep=minOf(complete,end-36*3600)
+    return SyncWindows(
+        activity=minute-minute%60,
+        sleep=resume(heads.optInt("sleep"),noSleep),
+        sleepFile=resume(heads.optInt("sleepFile"),noSleep),
+        stress=resume(heads.optInt("stress"),complete)
+    )
+}
+
 suspend fun Session.fetchHealth(store:HealthStore):List<String>{
     val end=Instant.now().epochSecond.toInt()
-    // Re-read yesterday for late-arriving night records. SQLite replaces repeated timestamps.
-    val last=store.lastSync/1000
-    val start=if(last in 1..end.toLong()) maxOf(last.toInt()-7200,end-7*86400) else end-3*86400
-    val sleepStart=minOf(start,end-36*3600)
+    val from=syncWindows(end,store.syncHeads(end),store.lastActivityCheck,store.lastSync)
     val missing=mutableListOf<String>()
     suspend fun part(name:String,block:suspend ()->Unit):Boolean {
         report("正在同步$name")
@@ -149,10 +167,11 @@ suspend fun Session.fetchHealth(store:HealthStore):List<String>{
         catch(e:HuaweiPacket.ParseException){missing.add(name)}
         return false
     }
-    val activity=part("活动与心率"){pages(store,false,start,end)}
-    val sleep=part("睡眠"){pages(store,true,sleepStart,end)}
-    val sleepFile=if(supports(7,0x16) || hasExtension(143)) part("科学睡眠"){syncTruSleep(store,sleepStart,end)} else false
-    if(supports(0x20,9)) part("压力"){syncStress(store,start,end)}
+    val activity=part("活动与心率"){pages(store,false,from.activity,end)}
+    if(activity) store.lastActivityCheck=end*1000L
+    val sleep=part("睡眠"){pages(store,true,from.sleep,end)}
+    val sleepFile=if(supports(7,0x16) || hasExtension(143)) part("科学睡眠"){syncTruSleep(store,from.sleepFile,end)} else false
+    if(supports(0x20,9)) part("压力"){syncStress(store,from.stress,end)}
     if (supports(7,3)) part("今日汇总") {
         val sums=ask(FitnessData.FitnessTotals.Request(params)) as FitnessData.FitnessTotals.Response
         val totals=JSONArray()

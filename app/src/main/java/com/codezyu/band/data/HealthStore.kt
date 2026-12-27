@@ -64,6 +64,12 @@ class HealthStore(private val app: Context) {
         get() = history.getLong("lastSync",0)
         set(v) { history.edit().putLong("lastSync",v).apply() }
 
+    var lastActivityCheck: Long
+        get() = history.getLong("activityCheck",lastSync)
+        set(v) { history.edit().putLong("activityCheck",v).apply() }
+
+    fun syncHeads(end:Int) = JSONObject(BandCore.run(file,"sync_heads",end.toString()))
+
     fun ingest(batch: JSONObject) {
         BandCore.run(file, "ingest", batch.toString())
     }
@@ -93,6 +99,7 @@ class HealthStore(private val app: Context) {
             }
             BandCore.run(file,"restore",tmp.path)
             lastSync=0
+            lastActivityCheck=0
         } finally { tmp.delete() }
     }
 }

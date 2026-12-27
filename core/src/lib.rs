@@ -8,6 +8,7 @@ pub fn execute(path: &str, op: &str, input: &str) -> Result<String> {
     let mut db = store::open(path)?;
     let response = match op {
         "ingest" => store::ingest(&mut db, serde_json::from_str(input)?)?,
+        "sync_heads" => store::sync_heads(&db, input.parse()?)?,
         "dashboard" => store::dashboard(&db, serde_json::from_str(input)?)?,
         "restore" => store::restore(&mut db, input)?,
         "csv" | "json" | "sqlite" => store::export(&db, input, op)?,

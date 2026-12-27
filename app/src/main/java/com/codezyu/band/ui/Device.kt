@@ -39,7 +39,7 @@ enum class Page(val title:String) {
     val errors=s.edits.failures
     val message=when {
         waiting>0 -> {
-            val status=if(s.busy)s.message else "已排队，等待连接手环"
+            val status=if(s.busy && !s.holdingLink)s.message else "已排队，等待连接手环"
             "$status · 待确认 $waiting 项。可离开页面。"
         }
         s.failed || s.busy -> s.message
@@ -51,7 +51,7 @@ enum class Page(val title:String) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if(failed)scheme.errorContainer else scheme.surface)
             .padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            if (s.occupied || s.scanning) CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp)
+            if (waiting>0 || (s.busy && !s.holdingLink) || s.scanning) CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp)
             else Icon(if(failed)Icons.Rounded.ErrorOutline else Icons.Rounded.Info,null,Modifier.size(18.dp),if(failed)scheme.onErrorContainer else accent)
             Caption(message,color=if(failed)scheme.onErrorContainer else ink)
         }
@@ -79,7 +79,7 @@ enum class Page(val title:String) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Primary(if(s.occupied)"正在通信…" else "立即同步",!s.occupied,Icons.Rounded.Sync,sync)
+            Primary(if(s.holdingLink)"手环已连接" else if(s.occupied)"正在通信…" else "立即同步",!s.occupied,Icons.Rounded.Sync,sync)
         }
     }
     Status(s)

@@ -77,6 +77,7 @@ private class GattLink : BluetoothGattCallback(),BandLink {
     private lateinit var writer:BluetoothGattCharacteristic
     private var maxWrite=20
     private val connected=CompletableDeferred<Unit>()
+    private val disconnected=CompletableDeferred<Unit>()
     private val discovered=CompletableDeferred<Unit>()
     private val subscribed=CompletableDeferred<Unit>()
     private val mtu=CompletableDeferred<Int>()
@@ -96,6 +97,7 @@ private class GattLink : BluetoothGattCallback(),BandLink {
         else task.completeExceptionally(IOException("手环通信失败（GATT $status）"))
     }
     override fun onConnectionStateChange(g:BluetoothGatt,status:Int,newState:Int) {
+        if(newState==BluetoothProfile.STATE_DISCONNECTED) disconnected.complete(Unit)
         if (newState==BluetoothProfile.STATE_DISCONNECTED || status!=BluetoothGatt.GATT_SUCCESS)
             fail(IOException("手环已断开（GATT $status）"))
         else if(newState==BluetoothProfile.STATE_CONNECTED) connected.complete(Unit)
@@ -150,6 +152,17 @@ private class GattLink : BluetoothGattCallback(),BandLink {
 
     override suspend fun read()=inbox.receive()
 
+    override suspend fun disconnect() {
+        try {
+            if(!disconnected.isCompleted && runCatching { gatt.disconnect() }.isSuccess) {
+                // The next session must not overlap a disconnect still in flight on Android.
+                withTimeoutOrNull(1200) { disconnected.await() }
+            }
+        } finally {
+            runCatching { gatt.close() }
+            inbox.close()
+        }
+    }
     override fun close() {
         if (::gatt.isInitialized) {
             runCatching { gatt.disconnect() }

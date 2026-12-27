@@ -43,6 +43,34 @@ pub fn ingest(db: &mut Connection, batch: Batch) -> Result<Value> {
     Ok(json!({"points":points.len(),"stages":stages.len()}))
 }
 
+/// Only use committed samples as resume points. Totals, scores and HRV are independently
+/// timestamped; using them here could skip the last pages of an interrupted transfer.
+pub fn sync_heads(db: &Connection, until: i64) -> Result<Value> {
+    let mut latest = db.prepare("SELECT MAX(t) FROM points WHERE metric=?1 AND t<=?2")?;
+    let mut activity = 0i64;
+    for metric in ["steps", "distance", "energy", "hr", "rest", "spo2"] {
+        let at: Option<i64> = latest.query_row(params![metric, until], |r| r.get(0))?;
+        activity = activity.max(at.unwrap_or_default());
+    }
+    let stress: Option<i64> = latest.query_row(params!["stress", until], |r| r.get(0))?;
+    let legacy: Option<i64> = db.query_row(
+        "SELECT MAX(start) FROM stages WHERE source=1 AND start<=?1",
+        [until],
+        |r| r.get(0),
+    )?;
+    let mut query = db.prepare(
+        "SELECT start,end,phase,source FROM stages
+        WHERE source IN (0,2) AND start BETWEEN ?1 AND ?2 ORDER BY start",
+    )?;
+    let rows = query
+        .query_map(params![until - 7 * 86400, until], |r| {
+            Ok(Stage(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let file = sessions(rows).last().map(|session| session.start);
+    Ok(json!({"activity":activity,"sleep":legacy,"sleepFile":file,"stress":stress}))
+}
+
 #[derive(Default, Serialize)]
 struct Day {
     start: i64,
@@ -240,6 +268,28 @@ mod tests {
         assert!(r["days"][0]["metrics"]["sleep"].is_null());
         assert_eq!(r["points"].as_array().unwrap().len(), 6);
     }
+    #[test]
+    fn sync_heads_only_advance_with_their_own_committed_records() {
+        let mut db = open(":memory:").unwrap();
+        assert_eq!(sync_heads(&db, 100000).unwrap()["activity"], 0);
+        let page = r#"{"points":[[97500,"hr",65],[97560,"steps",8],[99000,"total_steps",1080],
+                    [99700,"stress",41],[99900,"hrv",21],[990000,"hr",72]],
+                    "stages":[[77000,82000,1,1],[82000,83000,3,1],
+                    [73000,79000,1,2],[79000,90000,3,2],[90000,91000,2,2]]}"#;
+        ingest(&mut db, serde_json::from_str(page).unwrap()).unwrap();
+        let heads = sync_heads(&db, 100000).unwrap();
+        assert_eq!(
+            heads,
+            json!({"activity":97560,"sleep":82000,"sleepFile":73000,"stress":99700})
+        );
+        let empty = Batch::default();
+        ingest(&mut db, empty).unwrap();
+        assert_eq!(sync_heads(&db, 100000).unwrap(), heads);
+        let more = r#"{"points":[[97620,"spo2",98]]}"#;
+        ingest(&mut db, serde_json::from_str(more).unwrap()).unwrap();
+        assert_eq!(sync_heads(&db, 100000).unwrap()["activity"], 97620);
+    }
+
     #[test]
     fn export_and_restore() {
         let mut db = open(":memory:").unwrap();

@@ -21,6 +21,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -46,7 +48,7 @@ data class BandState(
     val message:String="", val failed:Boolean=false, val found:List<Peripheral> = emptyList(),
     val features:Set<Int> = emptySet(),val find:Boolean=false,
     val controls:Map<Setting,SettingValue> = emptyMap(),
-    val edits:DeviceEdits=DeviceEdits(),
+    val edits:DeviceEdits=DeviceEdits(),val holdingLink:Boolean=false,
     val alarms:List<AlarmSlot>?=null, val faces:List<Face>?=null,
     val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0
 ){
@@ -92,7 +94,9 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             PeriodicWorkRequestBuilder<SyncWorker>(s.period.toLong(),TimeUnit.HOURS)
                 .setInitialDelay(s.period.toLong(),TimeUnit.HOURS).build())
     }
-    fun needsRefresh()=state.value.let { it.address!=null && !it.occupied && System.currentTimeMillis()-it.synced>15*60_000 }
+    fun needsRefresh()=state.value.let {
+        it.address!=null && !it.occupied && System.currentTimeMillis()-store.lastActivityCheck>15*60_000L
+    }
 
     suspend fun scan(){
         current.update {it.copy(scanning=true,found=emptyList(),message="正在寻找华为手环 8…",failed=false)}
@@ -120,9 +124,9 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         current.update {it.copy(busy=true,failed=false,message="正在连接手环…",found=emptyList())}
         try {
             val id=identity(address)
-            val message=ble.connect(address).use { link ->
-                val session=Session(link,id,::report)
-                session.pair(chosen!=null && pair.getString("address",null)!=address,android.os.Build.MODEL)
+            val first=chosen!=null && pair.getString("address",null)!=address
+            val message=withBandLink(id,{ble.connect(address)},::report,reconnect=editing && !first) { session,params ->
+                session.pair(first,android.os.Build.MODEL,params)
                 val token=id.secretKey ?: throw BandError("配对未完成，请在手环上确认")
                 pair.edit().putString("address",address).putString("key",GB.hexdump(token))
                     .apply { if(chosen!=null) putString("name",chosen.name) }.commit()
@@ -152,7 +156,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             if(editing) completeEdit(text)
             feedback(text,true)
         } finally {
-            current.update {it.copy(busy=false,connected=false)}
+            current.update {it.copy(busy=false,connected=false,holdingLink=false)}
             lock.unlock()
         }
     }
@@ -174,7 +178,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         val head=current.value.edits.pending.firstOrNull() ?: return null
         val started=current.value.edits.copy(running=true)
         if(started.needsReceipt) pair.edit().putString("edits",started.encode()).apply()
-        current.update { it.copy(edits=started,message="正在处理：${head.label}") }
+        current.update { it.copy(edits=started,message="正在处理：${head.label}",holdingLink=false) }
         return head
     }
 
@@ -208,11 +212,11 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
 
     internal suspend fun applyPending() {
         while(state.value.address!=null && state.value.edits.pending.isNotEmpty()) {
-            perform(editing=true) { sendPending(this) }
+            perform(editing=true) { sendPending(this,idleMillis=5000L) }
         }
     }
 
-    internal suspend fun sendPending(session:Session):String {
+    internal suspend fun sendPending(session:Session,idleMillis:Long=0):String {
         var message="手环设置已更新"
         while(true) {
             val edit=beginEdit() ?: return message
@@ -239,6 +243,11 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                 }
             }
             completeEdit(null)
+            // Keep only this worker's link briefly so adjacent changes share one handshake.
+            if(idleMillis>0 && current.value.edits.pending.isEmpty()) {
+                current.update { it.copy(holdingLink=true,message=message) }
+                withTimeoutOrNull(idleMillis) { current.first { it.edits.pending.isNotEmpty() } }
+            }
         }
     }
 

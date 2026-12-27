@@ -12,6 +12,7 @@ fun isBand8(name: String?) = name?.let {
 interface BandLink : AutoCloseable {
     suspend fun send(bytes: ByteArray, maxBlock: Int)
     suspend fun read(): ByteArray
+    suspend fun disconnect() = close()
 }
 
 /** GATT notifications may split frames, or combine the end of one frame and the start of the next.
