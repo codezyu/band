@@ -22,16 +22,36 @@ private fun zipEntry(input:InputStream,name:String):ByteArray? {
     return null
 }
 
-fun watchfaceBytes(input:InputStream):ByteArray {
-    val raw=zipEntry(input,"com.huawei.watchface") ?: throw BandError("请选择含 com.huawei.watchface 的华为 .hwt 表盘包")
+internal data class FacePackage(val data:ByteArray,val description:ByteArray?,val cover:ByteArray?)
+
+internal fun readFacePackage(input:InputStream):FacePackage {
+    var face:ByteArray?=null
+    var description:ByteArray?=null
+    var cover:ByteArray?=null
+    ZipInputStream(input.buffered()).use { zip->
+        while(true){
+            val entry=zip.nextEntry ?: break
+            when(entry.name.lowercase(Locale.ROOT)){
+                "com.huawei.watchface" -> face=zip.readBytes()
+                "description.xml" -> description=zip.readBytes()
+                "preview/cover.jpg","preview/cover.png" -> cover=zip.readBytes()
+                "preview/icon_small.jpg","preview/icon_small.png" -> if(cover==null)cover=zip.readBytes()
+            }
+        }
+    }
+    val raw=face ?: throw BandError("请选择含 com.huawei.watchface 的华为 .hwt 表盘包")
     val payload=if(raw.size>=2 && raw[0].toInt()==0x50 && raw[1].toInt()==0x4b)
         zipEntry(raw.inputStream(),"watchface.bin") ?: throw BandError("表盘包缺少 watchface.bin")
         else raw
     if (payload.isEmpty()) throw BandError("表盘文件为空")
-    return payload
+    return FacePackage(payload,description,cover)
 }
 
-suspend fun Session.installFace(data:ByteArray) {
+fun watchfaceBytes(input:InputStream):ByteArray = readFacePackage(input).data
+
+internal data class InstalledFace(val face:Face,val list:List<Face>)
+
+internal suspend fun Session.installFace(data:ByteArray):InstalledFace {
     val name=String.format(Locale.ROOT,"%09d_1.0.0",Random.nextInt(1_000_000_000))
     val info=FileUpload.FileInfoSend.Request(params,data.size,name,FileUpload.Filetype.watchface,null,null,null,null)
     send(info.serialize())
@@ -72,5 +92,7 @@ suspend fun Session.installFace(data:ByteArray) {
     }
     delay(750)
     val installed=faces()
-    if(installed.none { it.name==name.substringBefore('_') }) throw BandError("传输已结束，手环尚未确认安装，请刷新表盘列表")
+    val added=installed.firstOrNull { it.name==name.substringBefore('_') }
+        ?: throw BandError("传输已结束，手环尚未确认安装，请刷新表盘列表")
+    return InstalledFace(added,installed)
 }

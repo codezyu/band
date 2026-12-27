@@ -90,7 +90,8 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         } ?: if(service==1 && command==1) throw LinkTimeout()
              else throw BandError("手环响应超时（%02X/%02X）".format(service,command))
         val status=result.tlv?.getAsInteger(0x7f,-1) ?: -1
-        if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && result !is DeviceConfig.SecurityNegotiation.Response)
+        val weatherReady=service==0x0f && command==9 && status==0x000186a3
+        if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && !weatherReady && result !is DeviceConfig.SecurityNegotiation.Response)
             throw BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
         result.parseTlv()
         return result
@@ -157,7 +158,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
         val known=DeviceConfig.SupportedServices.knownSupportedServices
         val answers=(ask(DeviceConfig.SupportedServices.Request(params,known)) as DeviceConfig.SupportedServices.Response).supportedServices
         val active=listOf(1)+known.indices.filter { answers.getOrNull(it)?.toInt()==1 }.map { known[it].toInt() }
-        val wanted=active.filter { it in setOf(1,2,7,8,10,11,0x16,0x17,0x18,0x1a,0x1b,0x20,0x24,0x27,0x28,0x2c) }
+        val wanted=active.filter { it in setOf(1,2,7,8,10,11,0x0f,0x16,0x17,0x18,0x1a,0x1b,0x20,0x24,0x27,0x28,0x2c) }
         var cursor=0
         while(cursor<wanted.size){
             val request=DeviceConfig.SupportedCommands.Request(params)

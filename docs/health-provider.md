@@ -27,6 +27,8 @@ contentResolver.query(uri, null, null, arrayOf("2026-12-26"), null)?.use { c ->
 
 固定 URI。selectionArgs 传一个本地日期，省略时取今天。始终返回一行，除 date 均为可空 Long，0 与未知有区别。
 
+从 1.0.6 起，原有授权继续返回前 18 列。先用空投影（`projection = null`）查询，用 `getColumnIndex("latest_hr_ms")` 是否为 -1 判断新范围是否可读。优先判断列是否存在，有列但值为 null 表示缺少记录。需要读取采样时间时，仍由用户在同一 GrantActivity 确认一次。取消不影响原有权限。未确认时显式请求新增列会抛出 SecurityException。每个接收应用分别授权。
+
 | 字段 | 语义 |
 |---|---|
 | date | 手机本地日期，yyyy-MM-dd |
@@ -46,6 +48,12 @@ contentResolver.query(uri, null, null, arrayOf("2026-12-26"), null)?.use { c ->
 | awake_minutes | 主睡眠明确清醒分钟 |
 | nap_minutes | 当日明确标注的午睡合计分钟 |
 | active_energy_kcal | 当日活动热量，千卡。取手环累计量和已入库分时之和中的较大值 |
+| latest_hr_bpm | 当前查询日最后一条有效分时心率，次/分 |
+| latest_hr_ms | 与 latest_hr_bpm 同一条记录的时间，Unix 毫秒 |
+| last_step_minute_ms | 查询日最后一条正步数分时记录的时间，Unix 毫秒 |
+| activity_sample_ms | 查询日最后一条步数、距离或消耗分时记录的时间，包含明确的零值，Unix 毫秒 |
+
+最后四列仅在确认采样时间授权后返回。以查询日本地午夜到次日午夜为范围，跨夜睡眠中属于前一天的心率不参与当天最近值。日总量、静息心率和同步时间不会代替采样时间。步数记录不能证明连续步行，记录缺失也不能说明用户一直久坐。
 
 均值按样本计算并四舍五入。时长累计秒数后取整分钟。缺少对应分期或采样时返回 null，明确记录的 0 仍为 0。只查询已同步的本地数据，不增加采集频率。
 

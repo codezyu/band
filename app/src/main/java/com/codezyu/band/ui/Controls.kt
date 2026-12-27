@@ -1,9 +1,6 @@
 package com.codezyu.band.ui
 
 import android.app.TimePickerDialog
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -171,36 +168,4 @@ private fun repeats(mask:Int)=when(mask){
             dismissButton={TextButton({editing=null}){Text("取消")}})
     }
     remove?.let { a->Confirmation("删除闹钟？",clock(a.time)+" · "+a.name,"删除",{remove=null}){band.enqueue(DeviceEdit.Alarm(a,null))} }
-}
-
-@Composable fun FacesPage(band:Band,s:BandState){
-    var pending by remember {mutableStateOf<Uri?>(null)}
-    var remove by remember {mutableStateOf<Face?>(null)}
-    val choose=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){pending=it}
-    Status(s)
-    if(s.features.isNotEmpty() && !s.has(0x27,1)){
-        Caption("本次同步没有检测到可管理的表盘服务。")
-        return
-    }
-    val ready=!s.edits.facesBusy
-    Primary("从手环读取表盘",ready,Icons.Rounded.Refresh){band.enqueue(DeviceEdit.ReadFaces)}
-    OutlinedButton({choose.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=ready){Text("安装本地 .hwt 表盘")}
-    Caption("请选择适用于华为手环 8 的表盘包。传输时请保持手环在手机附近。")
-    s.faces?.let { list->
-        Section("已安装表盘","${list.size} 个")
-        CardBox(padding=0){
-            if(list.isEmpty()) Caption("暂无表盘",Modifier.padding(16.dp))
-            list.forEachIndexed { i,f->
-                if(i>0)DividerLine()
-                LineItem(f.name,f.version+(if(f.factory)" · 预置" else ""),tail={
-                    if(f.current) Caption("当前使用",color=accent) else {
-                        TextButton({band.enqueue(DeviceEdit.ChangeFace(f,false))},enabled=ready){Text("使用")}
-                        if(!f.factory)IconButton({remove=f},enabled=ready){Icon(Icons.Rounded.DeleteOutline,"删除表盘",tint=scheme.error)}
-                    }
-                })
-            }
-        }
-    }
-    remove?.let { f->Confirmation("删除表盘？",f.name,"删除",{ remove=null }){ band.enqueue(DeviceEdit.ChangeFace(f,true)) } }
-    pending?.let { uri->Confirmation("安装表盘？","请确认文件来自可信来源且适配华为手环 8。","开始传输",{pending=null}){band.queueInstall(uri)} }
 }

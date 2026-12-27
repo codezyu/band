@@ -32,7 +32,7 @@ import java.time.LocalTime
 enum class Page(val title:String) {
     HEALTH("健康"),SLEEP("睡眠"),DEVICE("设备"),PAIR("添加手环"),METRIC(""),
     ALARMS("闹钟"),FACES("表盘"),MONITOR("健康监测"),WEAR("佩戴与提醒"),
-    FORWARD("通知转发"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
+    FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
 }
 
 @Composable fun Status(s:BandState){
@@ -62,6 +62,7 @@ enum class Page(val title:String) {
 @Composable fun Device(band:Band,s:BandState,go:(Page)->Unit,sync:()->Unit){
     var confirmForget by remember { mutableStateOf(false) }
     val connection by band.connection.state.collectAsStateWithLifecycle()
+    val weather by band.weather.state.collectAsStateWithLifecycle()
     val scope=rememberCoroutineScope()
     if(s.address==null) PairCard{go(Page.PAIR)}
     else {
@@ -108,7 +109,13 @@ enum class Page(val title:String) {
     }
     Section("本机设置")
     CardBox(padding=0){
+        if(s.address==null){
+            LineItem("表盘","预览光谱与本地表盘",Icons.Rounded.WatchLater,tint(Mint),click={go(Page.FACES)})
+            DividerLine()
+        }
         LineItem("通知转发",connection.description,Icons.Rounded.NotificationsActive,tint(Color(0xFFD48325)),click={go(Page.FORWARD)})
+        DividerLine()
+        LineItem("天气同步",weather.summary,Icons.Rounded.WbSunny,tint(Color(0xFF397CD7)),click={go(Page.WEATHER)})
         DividerLine()
         val mode=if(connection.maintain) "保持连接" else "按需连接"
         val period=if(s.period==0)"关闭定时同步" else "约每 ${s.period} 小时同步"
@@ -219,11 +226,11 @@ enum class Page(val title:String) {
     Section("本地共享")
     CardBox {
         Text("每日健康摘要",fontWeight=FontWeight.Bold,color=ink)
-        Caption("允许其他应用按日期读取睡眠、心率、压力、HRV、血氧和活动汇总。仅在你授权后可读。",Modifier.padding(vertical=9.dp))
+        Caption("仅授权的应用可读取睡眠、心率、压力、HRV、血氧和活动汇总。旧授权需重新确认后才能读取最近心率及采样时间。",Modifier.padding(vertical=9.dp))
         var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri==HealthProvider.SUMMARY})}
         Caption(if(granted)"已有应用获得持续读取授权" else "暂无持续授权")
         OutlinedButton({
-            ctx.revokeUriPermission(HealthProvider.SUMMARY,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            HealthProvider.revokeAll(ctx)
             granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri==HealthProvider.SUMMARY }
             status=if(granted)"请稍后重试" else "已撤销读取授权"
         },modifier=Modifier.fillMaxWidth().padding(top=10.dp)){Text("撤销全部读取授权")}
@@ -321,8 +328,9 @@ enum class Page(val title:String) {
     }
     Section("数据与权限")
     CardBox{
-        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。Band 不采集位置。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
-        Caption("健康数据仅保存在手机上。联网和安装权限仅用于手动更新。移除应用前请先备份。",Modifier.padding(top=10.dp))
+        Caption("蓝牙权限用于搜索、连接和同步。Android 11 及以下扫描蓝牙时需要位置权限。通知转发默认关闭，开启后只通过蓝牙转发你选中应用的新通知。")
+        Caption("启用天气同步后，Band 使用手机大致位置向 Open-Meteo 查询天气，不保存经纬度。后台定位可单独授权。天气查询不包含健康记录或设备标识。",Modifier.padding(top=10.dp))
+        Caption("健康数据仅保存在手机上。除天气同步外，仅在手动更新应用时联网。安装权限用于更新。移除应用前请先备份。",Modifier.padding(top=10.dp))
     }
     Section("开源许可")
     CardBox{

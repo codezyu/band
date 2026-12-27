@@ -149,6 +149,7 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
                             Page.MONITOR,Page.WEAR->Controls(band,s,page==Page.MONITOR)
                             Page.ALARMS->AlarmPage(band,s)
                             Page.FACES->FacesPage(band,s)
+                            Page.WEATHER->WeatherPage(band,s){scope.launch { band.updateWeather() }}
                             Page.DATA->DataPage(band,s)
                             Page.SYNC->SyncPage(band,s)
                             Page.UPDATE->UpdatePage()

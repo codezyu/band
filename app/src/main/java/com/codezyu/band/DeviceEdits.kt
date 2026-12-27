@@ -31,7 +31,7 @@ sealed class DeviceEdit(val label:String) {
         ReadAlarms -> JSONArray().put("alarms")
         is Alarm -> JSONArray().put("alarm").put(before?.fields() ?: JSONObject.NULL).put(after?.fields() ?: JSONObject.NULL)
         ReadFaces -> JSONArray().put("faces")
-        is ChangeFace -> JSONArray().put("face").put(face.name).put(face.version).put(face.current).put(face.factory).put(delete)
+        is ChangeFace -> JSONArray().put("face").put(face.name).put(face.version).put(face.current).put(face.factory).put(delete).put(face.title.orEmpty())
         is Install -> JSONArray().put("install").put(uri)
     }
 
@@ -42,7 +42,8 @@ sealed class DeviceEdit(val label:String) {
             "alarms" -> ReadAlarms
             "alarm" -> Alarm(row.optJSONArray(1)?.slot(),row.optJSONArray(2)?.slot())
             "faces" -> ReadFaces
-            "face" -> ChangeFace(Face(row.getString(1),row.getString(2),row.getBoolean(3),row.getBoolean(4)),row.getBoolean(5))
+            "face" -> ChangeFace(Face(row.getString(1),row.getString(2),row.getBoolean(3),row.getBoolean(4),
+                row.optString(6).ifBlank { null }),row.getBoolean(5))
             "install" -> Install(row.getString(1))
             else -> error("无法识别手环操作")
         }

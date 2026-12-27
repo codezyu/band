@@ -41,6 +41,16 @@ The notification encoding in alerts/BandNotice.kt was adapted from Gadgetbridge
 Notifications.java and SendNotificationRequest.java (Copyright 2024 Damien Gaignon, Martin.JM
 and the upstream contributors). Only one-way application notifications are supported.
 
+Weather transfer is adapted from Gadgetbridge 0.95.1 Weather.java, HuaweiWeatherManager.java
+and the SendWeather requests (Copyright 2024 Martin.JM and upstream contributors).
+The optional forecast data comes from Open-Meteo (https://open-meteo.com/) under
+CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Band rounds temperatures
+and maps WMO codes to watch icons.
+
+The Spectrum watchface uses original artwork. Its offline build tool uses
+Huawei Watchface Editor by 404foundOwO (MIT, https://github.com/404foundOwO/huawei-watchface-editor)
+to package the design. The editor itself is not bundled in the application.
+
 ## Other software
 
 Gradle wrapper, AndroidX, Jetpack Compose, Kotlin and Material icons are distributed under

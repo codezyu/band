@@ -5,7 +5,7 @@ import com.codezyu.band.wire.*
 import java.time.LocalTime
 
 data class AlarmSlot(val id:Int,val time:LocalTime,val repeat:Int,val name:String,val enabled:Boolean)
-data class Face(val name:String,val version:String,val current:Boolean,val factory:Boolean)
+data class Face(val name:String,val version:String,val current:Boolean,val factory:Boolean,val title:String?=null)
 enum class Setting(val label:String,val service:Int,val command:Int){
     HEART("连续心率监测",7,0x17),
     REALTIME("实时心率监测",7,0x1c),
@@ -91,7 +91,15 @@ suspend fun Session.find(start:Boolean) {
 
 suspend fun Session.faces():List<Face>{
     val reply=ask(Watchface.DeviceWatchInfo.Request(params)) as Watchface.DeviceWatchInfo.Response
-    return reply.watchfaceInfoList.map { Face(it.fileName,it.version,it.isCurrent,it.isFactory) }
+    val installed=reply.watchfaceInfoList
+    if(installed.isEmpty()) return emptyList()
+    val names=optional {
+        val request=Watchface.WatchfaceNameInfo.Request(params,installed)
+        (ask(request,2500) as Watchface.WatchfaceNameInfo.Response).watchFaceNames
+    }
+    return installed.map {
+        Face(it.fileName,it.version,it.isCurrent,it.isFactory,names?.get(it.fileName)?.takeIf { n->n.isNotBlank() })
+    }
 }
 suspend fun Session.selectFace(face:Face,remove:Boolean){
     val action=if(remove) Watchface.WatchfaceOperation.operationDelete else Watchface.WatchfaceOperation.operationActive

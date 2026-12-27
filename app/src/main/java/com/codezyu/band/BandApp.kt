@@ -12,12 +12,18 @@ import androidx.work.WorkerParameters
 import com.codezyu.band.alerts.BandConnection
 import com.codezyu.band.ble.*
 import com.codezyu.band.data.HealthStore
+import com.codezyu.band.data.FaceLibrary
+import com.codezyu.band.data.SPECTRUM
+import com.codezyu.band.data.preview
+import com.codezyu.band.weather.WeatherSync
 import com.codezyu.band.wire.GB
 import com.codezyu.band.wire.HuaweiCrypto
 import com.codezyu.band.wire.HuaweiStressParser
 import com.codezyu.band.wire.PairIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +42,7 @@ class SyncWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params
     override suspend fun doWork():Result {
         val band=(applicationContext as BandApp).band
         if(band.state.value.period==0 || !applicationContext.permitted(false)) return Result.success()
-        if(band.needsRefresh()) band.sync()
+        if(band.needsRefresh()) band.sync(background=true)
         return Result.success()
     }
 }
@@ -61,6 +67,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     private val prefs=app.getSharedPreferences("preferences",Context.MODE_PRIVATE)
     private val pair=app.getSharedPreferences("device",Context.MODE_PRIVATE)
     val store=HealthStore(app)
+    internal val faceLibrary by lazy { FaceLibrary(app) }
+    internal val weather by lazy { WeatherSync(app) }
     private val ble=AndroidBle(app)
     val connection by lazy { BandConnection(app,this) }
     private val current=MutableStateFlow(readState())
@@ -188,9 +196,39 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         }
     } }
 
-    suspend fun sync(chosen:Peripheral?=null)=perform(chosen) {
-        val missing=fetchHealth(store)
-        if(missing.isEmpty()) "同步完成" else "部分完成，未读取${missing.joinToString("、")}"
+    suspend fun sync(chosen:Peripheral?=null,background:Boolean=false)=coroutineScope {
+        val forecast=if(weather.enabled) async { weather.load(background) } else null
+        var retained:Session?=null
+        try {
+            perform(chosen) {
+                val missing=fetchHealth(store)
+                val health=if(missing.isEmpty()) "同步完成" else "部分完成，未读取${missing.joinToString("、")}"
+                if(forecast!=null){
+                    // Do not hold the shared BLE session while waiting for a slow location/network fix.
+                    if(connection.keepLink && !forecast.isCompleted) retained=this
+                    else {
+                        if(!forecast.isCompleted) report("健康记录已保存，正在更新天气…")
+                        forecast.await()?.let { weather.push(this,it) }
+                    }
+                }
+                health
+            }
+            retained?.let { session->
+                forecast?.await()?.let { data->
+                    onSession(session){ weather.push(this,data) }
+                        ?: weather.status("手机天气已更新，手环连接已断开")
+                }
+            }
+        } finally { forecast?.cancel() }
+    }
+
+    suspend fun updateWeather(){
+        val data=weather.load(background=false) ?: return
+        if(state.value.address==null){
+            weather.status("手机天气已更新，配对后随手环同步")
+            return
+        }
+        if(weather.enabled) perform { weather.push(this,data) }
     }
     @Synchronized fun enqueue(edit:DeviceEdit) {
         val old=current.value
@@ -232,7 +270,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
             state.copy(edits=next,controls=if(confirmed==null) state.controls
                 else state.controls+(confirmed.key to confirmed.value))
         }
-        if(head is DeviceEdit.Install) runCatching {
+        if(head is DeviceEdit.Install && head.uri!=SPECTRUM) runCatching {
             app.contentResolver.releasePersistableUriPermission(Uri.parse(head.uri),Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -307,25 +345,30 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         current.update {it.copy(faces=list)}
         val target=list.firstOrNull { it.name==face.name }
         if(if(delete) target!=null else target?.current!=true) throw BandError("手环尚未确认，请稍后刷新")
+        if(delete) faceLibrary.remove(face)
         return "表盘已更新"
     }
     fun queueInstall(uri:Uri) {
-        runCatching { app.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        if(uri.toString()!=SPECTRUM) runCatching {
+            app.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         enqueue(DeviceEdit.Install(uri.toString()))
     }
     private suspend fun Session.install(uri:Uri):String {
         report("正在检查本地表盘")
-        val input=app.contentResolver.openInputStream(uri) ?: throw BandError("无法读取表盘")
-        installFace(input.use(::watchfaceBytes))
-        val list=faces()
-        current.update {it.copy(faces=list)}
-        return "已安装表盘"
+        val pack=faceLibrary.read(uri)
+        val preview=pack.preview(uri.lastPathSegment?.substringAfterLast('/')?.removeSuffix(".hwt") ?: "本地表盘")
+        val result=installFace(pack.data)
+        val saved=runCatching { faceLibrary.save(result.face,preview) }.isSuccess
+        current.update {it.copy(faces=result.list)}
+        return if(saved) "已安装${preview.title}" else "表盘已安装，预览图未能保存"
     }
     @Synchronized fun forget(){
         if(current.value.occupied) return
         pair.edit().clear().apply()
         store.calibration=null
         current.value=readState()
+        weather.enable(false)
         connection.disableForwarding()
         schedule()
     }
