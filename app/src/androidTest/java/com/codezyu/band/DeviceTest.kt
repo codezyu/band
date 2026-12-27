@@ -42,7 +42,7 @@ class DeviceTest {
         try {
             val fixture="""{"points":[[85901,"hr",60],[86400,"hr",61],[88700,"hr",99],
                 [86430,"rest",55],[86490,"rest",56],[86460,"hrv",42],[87000,"stress",35],
-                [90200,"spo2",98],[87000,"energy",13],[87300,"energy",12],[87500,"total_energy",220]],
+                [90200,"spo2",98],[87000,"energy",13450],[87300,"energy",12050],[87500,"total_energy",220]],
                 "stages":[[85800,86400,3,2],[86400,86700,1,2],[86700,87000,2,2],[87000,87060,4,2],
                 [87060,87120,1,2],[110000,110900,5,1]]}"""
             BandCore.run(file.path,"ingest",fixture)
@@ -51,7 +51,7 @@ class DeviceTest {
             assertEquals(18,summary.size)
             assertEquals(21L,summary["sleep_minutes"])
             assertEquals(42L,summary["last_sync_ms"])
-            assertEquals(listOf(56L,61L,35L,42L,98L,10L,6L,5L,1L,15L,220L),summary.values.drop(7))
+            assertEquals(listOf(56L,61L,35L,42L,98L,10L,6L,5L,1L,15L,25L),summary.values.drop(7))
             val empty=Snapshot.read(BandCore.run(file.path,"dashboard","[172800,259200]"))
             assertTrue(empty.dailySummary(date.plusDays(1),0).values.drop(1).all { it==null })
         }finally { file.delete() }
@@ -73,7 +73,7 @@ class DeviceTest {
                 points.put(JSONArray().put(a).put("spo2").put(96+(i%5+1)%4))
                 points.put(JSONArray().put(a).put("stress").put(23+i%21))
                 points.put(JSONArray().put(a).put("steps").put(if(i<450)0 else i%157))
-                points.put(JSONArray().put(a).put("energy").put(if(i<450)0 else i%8))
+                points.put(JSONArray().put(a).put("energy").put(if(i<450)0 else (i%8)*1000))
                 points.put(JSONArray().put(a).put("distance").put(if(i<450)0 else i%121))
             }
             var a=t-1800L-d%5*600

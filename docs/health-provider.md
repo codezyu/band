@@ -1,6 +1,8 @@
 # Band 本地只读接口
 
-从调用方发起一次授权。接收应用必须由用户选择，Band 不推送数据。接收方在自己的 Manifest 中声明包可见性 `<queries><package android:name="com.codezyu.band"/></queries>`，再通过 Activity Result 注册授权入口。查询请放在 IO 协程中。
+接收应用必须由用户选择。接收方在自己的 Manifest 中声明包可见性 `<queries><package android:name="com.codezyu.band"/></queries>`，再通过 Activity Result 注册授权入口。查询请放在 IO 协程中。
+
+## 每日摘要
 
 ```kotlin
 val requestAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -34,7 +36,7 @@ contentResolver.query(uri, null, null, arrayOf("2026-12-26"), null)?.use { c ->
 | date | 手机本地日期，yyyy-MM-dd |
 | sleep_start_ms / sleep_end_ms | 当天醒来的最长非午睡区间，Unix 毫秒 |
 | sleep_minutes | 该段有睡眠分期依据的分钟数，扣除明确清醒和记录空档。粗略区间返回 null |
-| steps | 当天累计步数，有总数时不与分时记录重复相加 |
+| steps | 当天最近一条 total_steps 与分时步数合计中的较大值，只有一项则取该项，两项均缺失时为 null |
 | active_minutes | 仅设备明确报告时提供。当前手环 8 常规活动记录没有该字段，返回 null |
 | last_sync_ms | 最近一次成功完成基础同步的时间，Unix 毫秒，独立于查询日期 |
 | resting_hr_bpm | 手环报告的静息心率当日均值，次/分 |
@@ -47,7 +49,7 @@ contentResolver.query(uri, null, null, arrayOf("2026-12-26"), null)?.use { c ->
 | rem_sleep_minutes | 主睡眠快速眼动分钟 |
 | awake_minutes | 主睡眠明确清醒分钟 |
 | nap_minutes | 当日明确标注的午睡合计分钟 |
-| active_energy_kcal | 当日活动热量，千卡。取手环累计量和已入库分时之和中的较大值 |
+| active_energy_kcal | 当地自然日内 energy 原始值求和后整除 1000 得到的千卡。无分时记录时为 null |
 | latest_hr_bpm | 当前查询日最后一条有效分时心率，次/分 |
 | latest_hr_ms | 与 latest_hr_bpm 同一条记录的时间，Unix 毫秒 |
 | last_step_minute_ms | 查询日最后一条正步数分时记录的时间，Unix 毫秒 |
@@ -57,4 +59,43 @@ contentResolver.query(uri, null, null, arrayOf("2026-12-26"), null)?.use { c ->
 
 均值按样本计算并四舍五入。时长累计秒数后取整分钟。缺少对应分期或采样时返回 null，明确记录的 0 仍为 0。只查询已同步的本地数据，不增加采集频率。
 
-「设备 → 数据管理 → 撤销全部读取授权」会撤销每日摘要的持续读取权限。不向接收方暴露蓝牙地址、密钥、逐分钟心率、通知或导出文件。查询不触发蓝牙与联网。
+## 分时记录
+
+从 1.0.11 起，在同一个 GrantActivity 的请求 Intent 中加上 `putExtra("com.codezyu.band.health.TIMELINE", true)` 可单独申请含分时记录的授权。确认授权后，结果 Intent 也会携带这个布尔值。接收方照常保存同一 URI 的只读权限。只有用户确认过分时记录的调用包可以读取，旧授权保持原范围。取消申请保留原授权。
+
+```kotlin
+val key = "com.codezyu.band.health.TIMELINE"
+val args = Bundle().apply {
+    putBoolean(key, true)
+    putLong("from_s", 0L)
+    putLong("until_s", Instant.now().epochSecond + 1)
+}
+contentResolver.query(uri, null, args, null)?.use { cursor ->
+    if (!cursor.extras.getBoolean(key)) return@use
+    while (cursor.moveToNext()) {
+        // Read t, metric, v, source and phase.
+    }
+}
+```
+
+查询使用 Unix 秒，包含 `from_s`，不含 `until_s`。起点为 0 时包含此前的全部历史。按 t 升序输出，允许零行。睡眠按开始时间选取，计算跨夜睡眠时也应读取前一天。旧版 Band 可能返回单日摘要，调用方必须检查 extras 标志后再导入。未取得分时授权时处理 SecurityException。
+
+| 列 | 普通健康点 | 睡眠阶段 |
+|---|---|---|
+| t | 采样时间，秒 | 开始时间，秒 |
+| metric | 下列原始键 | stage |
+| v | 原始数值 | 结束时间，秒 |
+| source | null | 0 粗略睡眠、1 普通分期、2 科学睡眠 |
+| phase | null | 0 未知、1 浅睡、2 REM、3 深睡、4 清醒、5 午睡 |
+
+- `steps` 是分时步数，`distance` 是分时米数，`energy` 是分时热量，单位为卡。保留原始值，按日相加后仅换算一次。123456 卡对应 123 整千卡。
+- `total_steps` 和 `total_distance` 是读取当时的当日累计快照，不能把多次快照相加。`total_energy` 保留 07/03 指令的原始字段值，计量单位未确认，不能直接作为千卡使用或与分时数值比较。
+- `hr`、`rest` 为次/分，`spo2` 为百分数，`hrv` 为毫秒，`stress` 和 `score` 分别为压力值和睡眠评分。
+
+Cursor 的 extras 携带布尔标志、`last_sync_ms` 和 `last_activity_check_ms`。两个时间均为 Unix 毫秒，未知时为 0。前者记录基础活动和睡眠同步完成时间，后者记录收齐活动页的查询截止时间。两者都不能代替各项采样时间。
+
+## 日序更新和撤销
+
+仅当日序获准读取分时记录并持有 URI 读权限时，Band 在本机向 `content://com.codezyu.dayplan.band` 发送不含健康数据的调用。同步提交后使用 `changed`，恢复备份后使用 `replaced`，撤权后使用 `revoked`。接收方应校验调用包，恢复时替换本地副本，撤权时停止读取。通知失败不影响 Band 保存数据。
+
+「设备 → 数据管理 → 撤销全部读取授权」清除各接收应用的摘要、采样时间和分时授权。接收方已复制的记录由接收方管理。查询不触发蓝牙同步或联网，不提供数据库文件、蓝牙地址、位置、密钥或通知内容。

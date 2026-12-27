@@ -143,13 +143,18 @@ fun syncLabel(t:Long):String {
 
 data class Metric(val id:String,val name:String,val unit:String,val color:Color,val icon:ImageVector,
                   val hint:String,val total:Boolean=false)
+// The database retains Band 8's per-minute cal. Daily metrics already contain kcal.
+internal fun sampleValue(metric:String,value:Int):String =
+    if(metric=="energy") java.math.BigDecimal.valueOf(value.toLong(),3).stripTrailingZeros().toPlainString()
+    else value.toString()
+
 val metrics=listOf(
     Metric("hr","心率","次/分",Color(0xFFE0445C),Icons.Rounded.Favorite,"显示同步到的心率记录，非实时测量。"),
     Metric("spo2","血氧","%",Color(0xFF2078DC),Icons.Rounded.WaterDrop,"仅显示手环实际记录的血氧值。"),
     Metric("rest","静息心率","次/分",Color(0xFFCF466F),Icons.Rounded.MonitorHeart,"采用手环上报的静息心率，不以夜间最低心率代替。"),
     Metric("stress","压力","",Color(0xFF9751D4),Icons.Rounded.SelfImprovement,"来自已完成校准的手环记录。"),
     Metric("hrv","夜间 HRV","毫秒",Color(0xFF4864D7),Icons.Rounded.GraphicEq,"仅在固件返回夜间平均 HRV 时显示。"),
-    Metric("energy","消耗","千卡",Color(0xFFDE711D),Icons.Rounded.LocalFireDepartment,"采用手环活动记录中的热量数值。",true),
+    Metric("energy","消耗","千卡",Color(0xFFDE711D),Icons.Rounded.LocalFireDepartment,"按手环已同步的分时记录合计，1000 卡等于 1 千卡。",true),
     Metric("steps","步数","步",Mint,Icons.AutoMirrored.Rounded.DirectionsWalk,"按本地日期汇总活动页，合并设备报告的当日累计值。",true),
     Metric("distance","距离","米",Color(0xFF14838D),Icons.Rounded.Route,"采用手环记录的活动距离。",true)
 )

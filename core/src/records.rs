@@ -49,7 +49,7 @@ fn decode_minute(t: i64, data: &[u8], into: &mut Vec<Point>) -> Result<()> {
         };
         let name = match bit {
             1 => "steps",
-            2 => "energy",
+            2 => "energy", // calories (cal), not the integer kcal exposed by the daily summary
             3 => "distance",
             6 if (1..255).contains(&value) => "hr",
             _ => continue,

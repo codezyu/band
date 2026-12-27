@@ -166,7 +166,7 @@ data class Datum(val x:Long,val value:Int,val label:String)
             Datum(t+1800,group.sumOf { it.value },time(t))
         }
     } else points.map { Datum(it.at,it.value,time(it.at)) }
-    Chart(rows,tint(m.color),a,b,m.unit,bars=m.total,gap=45*60L)
+    Chart(rows,tint(m.color),a,b,m.unit,bars=m.total,gap=45*60L,format={sampleValue(m.id,it)})
 }
 
 val phaseNames=listOf("未分期","浅睡","快速眼动","深睡","清醒","午睡")

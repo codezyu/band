@@ -1,11 +1,20 @@
 package com.codezyu.band
 
 import com.codezyu.band.data.*
+import com.codezyu.band.ui.sampleValue
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
 
 class SampleSummaryTest {
+    @Test fun minuteAndHourlyEnergyLabelsRetainFractionalKcal(){
+        assertEquals("3.456",sampleValue("energy",3456))
+        assertEquals("0.005",sampleValue("energy",5))
+        assertEquals("123.456",sampleValue("energy",123456))
+        assertEquals("1",sampleValue("energy",1000))
+        assertEquals("250",sampleValue("steps",250))
+    }
+
     private val date=LocalDate.of(2026,12,26)
     private val start=date.start()
     private fun snapshot(vararg samples:Point)=Snapshot(

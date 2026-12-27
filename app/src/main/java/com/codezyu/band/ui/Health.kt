@@ -196,7 +196,7 @@ fun number(n:Int?):String=n?.let { NumberFormat.getIntegerInstance().format(it) 
         if(points.isEmpty()) Caption("当天没有分时记录",Modifier.padding(18.dp))
         points.asReversed().take(limit).forEach { p->
             Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=10.dp),horizontalArrangement=Arrangement.SpaceBetween){
-                Caption(time(p.at)); Text("${p.value} ${m.unit}",color=ink)
+                Caption(time(p.at)); Text("${sampleValue(m.id,p.value)} ${m.unit}",color=ink)
             }
         }
         if(limit<points.size) TextButton(onClick={limit+=30},modifier=Modifier.fillMaxWidth()){Text("显示更多")}

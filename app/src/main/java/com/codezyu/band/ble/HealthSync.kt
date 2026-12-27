@@ -64,7 +64,7 @@ private suspend fun Session.newFile(name:String,type:New.FileType,start:Int,end:
     return buf.toByteArray()
 }
 
-private suspend fun Session.syncTruSleep(store:HealthStore, start:Int,end:Int) {
+private suspend fun Session.syncTruSleep(batch:JSONObject, start:Int,end:Int) {
     if(hasExtension(143)) {
         val sequence=optional {
             newFile("sequence_data",New.FileType.SEQUENCE_DATA,start,end,700013)
@@ -85,40 +85,39 @@ private suspend fun Session.syncTruSleep(store:HealthStore, start:Int,end:Int) {
                 if(time>0 && details.isNotEmpty()) data.put(JSONArray().put(time).put(GB.hexdump(details)))
             }
             if(data.length()>0){
-                store.ingest(JSONObject().put("sequences",data).put("points",points))
+                batch.put("sequences",data)
+                for(i in 0 until points.length()) batch.getJSONArray("points").put(points.get(i))
                 return
             }
         }
     }
     val name="sleep_state.bin"
     val bytes=if(sleepFileV2) newFile(name,New.FileType.SLEEP_STATE,start,end) else oldFile(name,start,end,true)
-    if(bytes.isNotEmpty()) store.ingest(JSONObject().put("status",GB.hexdump(bytes)))
+    if(bytes.isNotEmpty()) batch.put("status",GB.hexdump(bytes))
 }
 
-private suspend fun Session.syncStress(store:HealthStore,start:Int,end:Int) {
+private suspend fun Session.syncStress(store:HealthStore,points:JSONArray,start:Int,end:Int) {
     val name="rrisqi_data.bin"
     val bytes=if(stressFileV2) newFile(name,New.FileType.RRI,start,end) else oldFile(name,start,end,false)
     if (bytes.isEmpty()) return
-    val list=JSONArray()
     val records=HuaweiStressParser.parseRri(bytes)?.stressData.orEmpty()
     records.filter { it.score.toInt() in 1..100 && it.features?.size==12 }.maxByOrNull { it.endTime }?.let {
         store.calibration=HuaweiStressParser.stressDataToJsonStr(it)
     }
     for(row in records){
-        if (row.score.toInt() in 1..100) list.put(JSONArray().put(row.startTime/1000).put("stress").put(row.score.toInt()))
+        if (row.score.toInt() in 1..100) points.put(JSONArray().put(row.startTime/1000).put("stress").put(row.score.toInt()))
     }
-    store.ingest(JSONObject().put("points",list))
 }
 
-private suspend fun Session.pages(store:HealthStore,sleep:Boolean,start:Int,end:Int) {
+private suspend fun Session.pages(sleep:Boolean,start:Int,end:Int):JSONArray {
     val countCmd=if(sleep) FitnessData.MessageCount.sleepId else FitnessData.MessageCount.stepId
     val pageCmd=if(sleep) FitnessData.MessageData.sleepId else FitnessData.MessageData.stepId
     val count=(ask(FitnessData.MessageCount.Request(params,countCmd,start,end),18000) as FitnessData.MessageCount.Response).count.toInt()
     val name=if(sleep) "睡眠" else "活动与心率"
+    val rows=JSONArray()
     for(i in 0 until count){
         report("$name · ${i+1} / $count")
         val page=ask(FitnessData.MessageData.Request(params,pageCmd,i.toShort()))
-        val rows=JSONArray()
         if(sleep){
             val reply=page as FitnessData.MessageData.SleepResponse
             if(reply.number.toInt()!=i) throw BandError("睡眠页序号不符")
@@ -131,8 +130,24 @@ private suspend fun Session.pages(store:HealthStore,sleep:Boolean,start:Int,end:
                 rows.put(JSONArray().put(reply.timestamp.toLong()+60L*(r.timestampOffset.toInt() and 255)).put(GB.hexdump(r.data)))
             }
         }
-        store.ingest(JSONObject().put(if(sleep) "legacy" else "minutes",rows))
     }
+    return rows
+}
+
+private suspend fun Session.todayTotals(points:JSONArray):Boolean {
+    val sums=ask(FitnessData.FitnessTotals.Request(params)) as FitnessData.FitnessTotals.Response
+    // A sync can straddle midnight. The counter belongs to the day of this reply.
+    val at=Instant.now().epochSecond
+    val groups=sums.tlv.getObject(0x81).getObjects(0x83)
+    fun add(tag:Int,key:String,value:Int):Boolean {
+        if(value<0 || groups.none { it.contains(tag) }) return false
+        points.put(JSONArray().put(at).put(key).put(value))
+        return true
+    }
+    val steps=add(5,"total_steps",sums.totalSteps)
+    add(6,"total_energy",sums.totalCalories)
+    add(7,"total_distance",sums.totalDistance)
+    return steps
 }
 
 internal data class SyncWindows(val activity:Int,val sleep:Int,val sleepFile:Int,val stress:Int)
@@ -145,11 +160,14 @@ internal fun syncWindows(end:Int, heads:JSONObject, checkedActivity:Long, lastCo
     val checked=resume((checkedActivity/1000).toInt(),initial)
     val complete=resume((lastComplete/1000).toInt(),initial)
     val minute=resume(heads.optInt("activity"),checked)
+    // Older versions committed partial pages. Revisit the initial window once
+    // before trusting a high-water mark from that database or a restored backup.
+    val activity=if(checkedActivity==0L) minOf(minute,initial) else minute
     // Legacy sleep pages and the optional TruSleep files have independent clocks.
     // When there is no record yet, let the band return a night that started before yesterday's sync.
     val noSleep=minOf(complete,end-36*3600)
     return SyncWindows(
-        activity=minute-minute%60,
+        activity=activity-activity%60,
         sleep=resume(heads.optInt("sleep"),noSleep),
         sleepFile=resume(heads.optInt("sleepFile"),noSleep),
         stress=resume(heads.optInt("stress"),complete)
@@ -167,22 +185,19 @@ suspend fun Session.fetchHealth(store:HealthStore):List<String>{
         catch(e:HuaweiPacket.ParseException){missing.add(name)}
         return false
     }
-    val activity=part("活动与心率"){pages(store,false,from.activity,end)}
-    if(activity) store.lastActivityCheck=end*1000L
-    val sleep=part("睡眠"){pages(store,true,from.sleep,end)}
-    val sleepFile=if(supports(7,0x16) || hasExtension(143)) part("科学睡眠"){syncTruSleep(store,from.sleepFile,end)} else false
-    if(supports(0x20,9)) part("压力"){syncStress(store,from.stress,end)}
-    if (supports(7,3)) part("今日汇总") {
-        val sums=ask(FitnessData.FitnessTotals.Request(params)) as FitnessData.FitnessTotals.Response
-        val totals=JSONArray()
-        val groups=sums.tlv.getObject(0x81).getObjects(0x83)
-        val fields=listOf(Triple(5,"steps",sums.totalSteps),Triple(6,"energy",sums.totalCalories),Triple(7,"distance",sums.totalDistance))
-        for((tag,k,v) in fields){
-            if(v>=0 && groups.any { it.contains(tag) }) totals.put(JSONArray().put(end).put("total_$k").put(v))
-        }
-        store.ingest(JSONObject().put("points",totals))
+    val points=JSONArray()
+    val batch=JSONObject().put("points",points)
+    val activity=part("活动与心率"){batch.put("minutes",pages(false,from.activity,end))}
+    // As in Gadgetbridge, try the read-only 07/03 even if it wasn't advertised.
+    // A missing counter must not discard the completed minute stream.
+    val totals=part("今日汇总"){
+        if(!todayTotals(points)) missing.add("今日累计步数")
     }
-    if(!activity && !sleep && !sleepFile) throw BandError("手环已连接，但未能读取活动与睡眠记录")
-    if(activity && (sleep || sleepFile)) store.lastSync=end*1000L
+    val sleep=part("睡眠"){batch.put("legacy",pages(true,from.sleep,end))}
+    val sleepFile=if(supports(7,0x16) || hasExtension(143)) part("科学睡眠"){syncTruSleep(batch,from.sleepFile,end)} else false
+    if(supports(0x20,9)) part("压力"){syncStress(store,points,from.stress,end)}
+    if(!activity && !sleep && !sleepFile && !(totals && points.length()>0))
+        throw BandError("手环已连接，但未能读取活动与睡眠记录")
+    store.publish(batch,if(activity) end*1000L else null,activity && (sleep || sleepFile))
     return missing
 }

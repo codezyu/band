@@ -131,7 +131,11 @@ pub fn dashboard(db: &Connection, bounds: Vec<i64>) -> Result<Value> {
         if p.0 >= begin {
             let i = bounds.partition_point(|&b| b <= p.0) - 1;
             if let Some(metric) = p.1.strip_prefix("total_") {
-                totals[i].insert(metric.to_owned(), p.2 as i64);
+                // 07/03 tag 06 has no verified scale on Band 8. Keep it in
+                // the raw series/backups, but never publish it as kcal.
+                if metric != "energy" {
+                    totals[i].insert(metric.to_owned(), p.2 as i64);
+                }
             } else {
                 let item = aggregates[i].entry(p.1.clone()).or_default();
                 item.0 += p.2 as i64;
@@ -145,7 +149,10 @@ pub fn dashboard(db: &Connection, bounds: Vec<i64>) -> Result<Value> {
     for ((day, stats), reported) in days.iter_mut().zip(aggregates).zip(totals) {
         for (metric, (sum, count)) in stats {
             let value = match metric.as_str() {
-                "steps" | "energy" | "distance" => sum,
+                // 07/0B samples are cal, including in existing databases.
+                // Convert once per local day so sub-kcal minutes add up.
+                "energy" => sum / 1000,
+                "steps" | "distance" => sum,
                 _ => (sum + count / 2) / count,
             };
             day.metrics.insert(metric, value);
@@ -268,6 +275,43 @@ mod tests {
         assert!(r["days"][0]["metrics"]["sleep"].is_null());
         assert_eq!(r["points"].as_array().unwrap().len(), 6);
     }
+    #[test]
+    fn energy_uses_the_daily_sum_of_calories_and_keeps_original_samples() {
+        let mut db = open(":memory:").unwrap();
+        let batch = json!({"points":[
+            [86400, "steps", 250], [86400, "energy", 3456],
+            [86460, "energy", 60000], [86520, "energy", 60000],
+            [86523, "total_steps", 4567], [86523, "total_energy", 123],
+            [172800, "energy", 750], [172860, "energy", 750],
+            [259200, "energy", 0], [345600, "total_energy", 3456]
+        ]});
+        for _ in 0..2 {
+            ingest(&mut db, serde_json::from_value(batch.clone()).unwrap()).unwrap();
+        }
+        let r = dashboard(&db, vec![86400, 172800, 259200, 345600, 432000]).unwrap();
+        assert_eq!(r["days"][0]["metrics"]["steps"], 4567);
+        assert_eq!(r["days"][0]["metrics"]["energy"], 123);
+        assert_eq!(r["days"][1]["metrics"]["energy"], 1);
+        assert_eq!(r["days"][2]["metrics"]["energy"], 0);
+        assert!(r["days"][3]["metrics"]["energy"].is_null());
+        let d = dashboard(&db, vec![86400, 172800]).unwrap();
+        assert_eq!(d["days"][0]["metrics"]["energy"], 123);
+        assert!(d["points"]
+            .as_array()
+            .unwrap()
+            .contains(&json!([86400, "energy", 3456])));
+    }
+
+    #[test]
+    fn raw_total_cannot_override_minute_calories() {
+        let mut db = open(":memory:").unwrap();
+        let raw = r#"{"minutes":[[86400,"0600fa0d80"]],"points":[[86410,"total_energy",3456]]}"#;
+        ingest(&mut db, serde_json::from_str(raw).unwrap()).unwrap();
+        let r = dashboard(&db, vec![86400, 172800]).unwrap();
+        assert_eq!(r["days"][0]["metrics"]["steps"], 250);
+        assert_eq!(r["days"][0]["metrics"]["energy"], 3);
+    }
+
     #[test]
     fn sync_heads_only_advance_with_their_own_committed_records() {
         let mut db = open(":memory:").unwrap();

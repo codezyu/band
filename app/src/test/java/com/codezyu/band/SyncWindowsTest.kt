@@ -18,11 +18,19 @@ class SyncWindowsTest {
     @Test fun anInterruptedRunResumesFromTheLastSavedMinute(){
         val heads=JSONObject().put("activity",end-425).put("sleep",end-6300)
             .put("sleepFile",end-27000).put("stress",end-605)
-        val w=syncWindows(end,heads,0,0)
+        val w=syncWindows(end,heads,(end-410)*1000L,0)
         assertEquals(end-480,w.activity)
         assertEquals(end-6300,w.sleep)
         assertEquals(end-27000,w.sleepFile)
         assertEquals(end-605,w.stress)
+    }
+
+    @Test fun recheckLegacyOrRestoredActivityOnceEvenWithALateHeartRate(){
+        val heads=JSONObject().put("activity",end-50).put("sleep",end-6300)
+        val repair=syncWindows(end,heads,0,(end-1800)*1000L)
+        assertEquals(end-3*86400,repair.activity)
+        assertEquals(end-6300,repair.sleep)
+        assertEquals(end-60,syncWindows(end,heads,end*1000L,end*1000L).activity)
     }
 
     @Test fun anEmptyActivityPageDoesNotRequireThreeMoreDaysIfSleepFailed(){

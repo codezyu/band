@@ -224,14 +224,16 @@ enum class Page(val title:String) {
     Caption("导出包含健康与睡眠记录，不包含蓝牙配对凭据。文件由你选择保存位置，保存在本地即可离线使用。")
     Section("本地共享")
     CardBox {
-        Text("每日健康摘要",fontWeight=FontWeight.Bold,color=ink)
-        Caption("仅授权的应用可读取睡眠、心率、压力、HRV、血氧和活动汇总。旧授权需重新确认后才能读取最近心率及采样时间。",Modifier.padding(vertical=9.dp))
+        Text("健康记录共享",fontWeight=FontWeight.Bold,color=ink)
+        Caption("分时记录需要单独授权。只授权每日摘要的应用无法读取分时明细。日序获得分时授权后，可在 Band 同步时更新本地记录。",Modifier.padding(vertical=9.dp))
         var granted by remember {mutableStateOf(ctx.contentResolver.outgoingPersistedUriPermissions.any{it.uri==HealthProvider.SUMMARY})}
         Caption(if(granted)"已有应用获得持续读取授权" else "暂无持续授权")
         OutlinedButton({
-            HealthProvider.revokeAll(ctx)
-            granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri==HealthProvider.SUMMARY }
-            status=if(granted)"请稍后重试" else "已撤销读取授权"
+            scope.launch {
+                withContext(Dispatchers.IO) { HealthProvider.revokeAll(ctx) }
+                granted=ctx.contentResolver.outgoingPersistedUriPermissions.any { it.uri==HealthProvider.SUMMARY }
+                status=if(granted)"请稍后重试" else "已撤销读取授权"
+            }
         },modifier=Modifier.fillMaxWidth().padding(top=10.dp)){Text("撤销全部读取授权")}
     }
     restore?.let { uri->

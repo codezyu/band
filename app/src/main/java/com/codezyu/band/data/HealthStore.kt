@@ -53,25 +53,35 @@ private fun <T> JSONArray.arrays(block:(JSONArray)->T) = List(length()) { block(
 fun localDay(epoch: Long): LocalDate = Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault()).toLocalDate()
 fun LocalDate.start(): Long = atStartOfDay(ZoneId.systemDefault()).toEpochSecond()
 
-/** A single page is committed atomically. Re-reading the same timestamps updates instead of adding. */
+/** Completed streams from one BLE sync share one SQLite transaction. */
 class HealthStore(private val app: Context) {
-    private val file = File(app.noBackupFilesDir, "band.db").absolutePath
+    internal val file = File(app.noBackupFilesDir, "band.db").absolutePath
     private val history = app.getSharedPreferences("history",Context.MODE_PRIVATE)
     var calibration:String?
         get() = history.getString("stress-calibration",null)
         set(v) { history.edit().putString("stress-calibration",v).apply() }
-    var lastSync: Long
+    val lastSync: Long
         get() = history.getLong("lastSync",0)
-        set(v) { history.edit().putLong("lastSync",v).apply() }
 
-    var lastActivityCheck: Long
-        get() = history.getLong("activityCheck",lastSync)
-        set(v) { history.edit().putLong("activityCheck",v).apply() }
+    // The old activityCheck could describe a database with partially published pages.
+    val lastActivityCheck: Long
+        get() = history.getLong("activityBatchCheck",0)
 
     fun syncHeads(end:Int) = JSONObject(BandCore.run(file,"sync_heads",end.toString()))
 
     fun ingest(batch: JSONObject) {
         BandCore.run(file, "ingest", batch.toString())
+    }
+
+    internal fun publish(batch:JSONObject,checkedThrough:Long?,complete:Boolean) {
+        synchronized(BandCore) {
+            ingest(batch)
+            history.edit().apply {
+                if(checkedThrough!=null) putLong("activityBatchCheck",checkedThrough)
+                if(complete) putLong("lastSync",System.currentTimeMillis())
+            }.apply()
+        }
+        Timeline.notifyDayplan(app,"changed")
     }
 
     fun load(day: LocalDate, count: Int = 30): Snapshot {
@@ -97,9 +107,11 @@ class HealthStore(private val app: Context) {
             requireNotNull(app.contentResolver.openInputStream(source)).use { input ->
                 tmp.outputStream().use { input.copyTo(it) }
             }
-            BandCore.run(file,"restore",tmp.path)
-            lastSync=0
-            lastActivityCheck=0
+            synchronized(BandCore) {
+                BandCore.run(file,"restore",tmp.path)
+                history.edit().remove("lastSync").remove("activityBatchCheck").apply()
+            }
+            Timeline.notifyDayplan(app,"replaced")
         } finally { tmp.delete() }
     }
 }
