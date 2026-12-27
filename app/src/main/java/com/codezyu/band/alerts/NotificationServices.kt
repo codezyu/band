@@ -65,7 +65,7 @@ class BandConnectionService:Service() {
             Intent(this,com.codezyu.band.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         val status=NotificationCompat.Builder(this,channel)
-            .setSmallIcon(R.drawable.brand_foreground)
+            .setSmallIcon(R.drawable.brand_monochrome)
             .setContentTitle("Band · 华为手环 8")
             .setContentText("正在保持蓝牙连接，点按返回 Band")
             .setContentIntent(open).setOngoing(true).setSilent(true).build()
