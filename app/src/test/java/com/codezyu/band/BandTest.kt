@@ -6,7 +6,10 @@ import com.codezyu.band.update.parseRelease
 import com.codezyu.band.update.transfer
 import com.codezyu.band.update.hashOf
 import com.codezyu.band.update.Release
+import com.codezyu.band.update.DownloadSource
+import com.codezyu.band.update.allowedUpdateUrl
 import java.io.File
+import java.net.URL
 import com.codezyu.band.wire.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -87,6 +90,46 @@ class BandTest {
         assertNull(parseRelease(payload,20100))
         assertNull(parseRelease(payload.replaceFirst("{","{\"prerelease\":true,"),10000))
         assertThrows(IOException::class.java){parseRelease(payload.replace("codezyu","other"),0)}
+    }
+    @Test fun acceleratedUrlUsesThePublishedApkAndNeverTheLinkInTheNotes(){
+        val url="https://github.com/codezyu/band/releases/download/v1.0.5/Band-v1.0.5.apk"
+        val payload="""{"tag_name":"v1.0.5","body":"更新说明\n\n[加速下载](https://example.org/wrong.apk)",
+            "assets":[{"id":123,"name":"Band-v1.0.5.apk","size":3,"browser_download_url":"$url","digest":"sha256:abc"}]}"""
+        val release=parseRelease(payload,10004)!!
+        assertEquals("更新说明",release.notes)
+        assertEquals("https://gh-proxy.com/$url",release.acceleratedUrl)
+        assertTrue(release.downloadUrls.all { allowedUpdateUrl(URL(it),DownloadSource.GITHUB) })
+        assertNull(parseRelease(payload,10005))
+    }
+    @Test fun thirdPartyHostOnlyAllowedForAnExplicitAcceleratedDownload(){
+        val proxy=URL("https://gh-proxy.com/https://github.com/codezyu/band/releases/download/v1.0.5/Band-v1.0.5.apk")
+        assertTrue(allowedUpdateUrl(proxy,DownloadSource.ACCELERATED))
+        assertFalse(allowedUpdateUrl(proxy,DownloadSource.GITHUB))
+        for(source in DownloadSource.entries){
+            assertTrue(allowedUpdateUrl(URL("https://release-assets.githubusercontent.com/asset"),source))
+            assertFalse(allowedUpdateUrl(URL("https://gh-proxy.com.example.org/asset"),source))
+            assertFalse(allowedUpdateUrl(URL("http://gh-proxy.com/asset"),source))
+        }
+    }
+    @Test fun acceleratedDownloadUsesTheSameDigestAndDeletesInvalidContent(){
+        val file=File.createTempFile("band-proxy","tmp")
+        try {
+            file.writeText("apk")
+            val release=Release("1.0.5",10005,"https://github.com/codezyu/band/releases/download/v1.0.5/Band-v1.0.5.apk",
+                3,hashOf(file),"",123)
+            val attempts=mutableListOf<String>()
+            transfer(release,file,DownloadSource.ACCELERATED){ url,out->attempts+=url;out.writeText("apk") }
+            assertEquals(listOf(release.acceleratedUrl),attempts)
+            assertEquals("apk",file.readText())
+            for(invalid in listOf("bad","partial")){
+                attempts.clear()
+                assertThrows(IOException::class.java) {
+                    transfer(release,file,DownloadSource.ACCELERATED){ url,out->attempts+=url;out.writeText(invalid) }
+                }
+                assertEquals(listOf(release.acceleratedUrl),attempts)
+                assertFalse(file.exists())
+            }
+        }finally {file.delete()}
     }
     @Test fun preferGitHubAssetApiAndRetryFailedDownload(){
         val file=File.createTempFile("band-update","tmp")

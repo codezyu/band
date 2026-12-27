@@ -243,7 +243,7 @@ enum class Page(val title:String) {
     var running by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(-1) }
     var status by remember {mutableStateOf("")}
-    fun launch(block:suspend ()->Unit) {
+    fun launch(source:DownloadSource?=null,block:suspend ()->Unit) {
         scope.launch {
             running=true
             try { block() }
@@ -251,18 +251,25 @@ enum class Page(val title:String) {
             catch(e:Exception) {
                 status=when {
                     e is java.io.IOException && e.message?.any{it.code>255}==true -> e.message!!
+                    source==DownloadSource.ACCELERATED -> "加速下载失败"
                     e is java.io.IOException -> "连接 GitHub 失败，请检查网络后重试。"
                     else -> "无法完成更新，请检查安装权限后重试。"
                 }
+                if(source==DownloadSource.ACCELERATED) status+="，可改用 GitHub 原始下载。"
             }
             finally { running=false;progress=-1 }
         }
+    }
+    fun fetch(release:Release,source:DownloadSource)=launch(source){
+        status=if(source==DownloadSource.ACCELERATED) "正在加速下载" else "正在从 GitHub 下载"
+        apk=download(ctx,release,source){progress=it}
+        status="安装包和签名校验通过"
     }
     CardBox{
         Glyph(Icons.Rounded.SystemUpdateAlt,size=50)
         Spacer(Modifier.height(14.dp))
         Text("Band ${BuildConfig.VERSION_NAME}",color=ink,fontWeight=FontWeight.Bold,fontSize=24.sp)
-        Caption("仅在你检查或下载更新时连接 GitHub。请求不包含手环信息或健康记录。",Modifier.padding(vertical=12.dp))
+        Caption("手动检查更新时访问 GitHub。仅在选择加速下载时使用第三方服务 $ACCELERATOR_HOST。更新请求不含手环信息或健康记录。",Modifier.padding(vertical=12.dp))
         Primary("检查更新",!running,Icons.Rounded.Refresh){
             launch{
                 latest=null;apk=null;status="正在查询 GitHub…"
@@ -276,19 +283,22 @@ enum class Page(val title:String) {
             }
         }
         if(running && progress>=0) LinearProgressIndicator(progress={progress/100f},modifier=Modifier.fillMaxWidth().padding(top=14.dp))
-        if(status.isNotEmpty()) Caption(status,Modifier.padding(top=12.dp),accent)
+        if(status.isNotEmpty()) Caption(if(progress>=0)"$status $progress%" else status,Modifier.padding(top=12.dp),accent)
     }
     latest?.let { r->
         CardBox{
             Text("Band ${r.version}   ·   ${"%.1f".format(r.size/1048576.0)} MB",fontWeight=FontWeight.Bold,color=ink)
             Spacer(Modifier.height(14.dp))
             if(apk==null){
-                Primary(if(progress>=0)"正在下载 $progress%" else "下载更新",!running,Icons.Rounded.Download){
-                    launch{
-                        status="正在下载…"
-                        apk=download(ctx,r){progress=it}
-                        status="安装包和签名校验通过"
-                    }
+                Primary("加速下载（$ACCELERATOR_HOST）",!running,Icons.Rounded.Bolt){
+                    fetch(r,DownloadSource.ACCELERATED)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({fetch(r,DownloadSource.GITHUB)},enabled=!running,
+                    modifier=Modifier.fillMaxWidth().heightIn(min=50.dp),shape=RoundedCornerShape(16.dp)){
+                    Icon(Icons.Rounded.Download,null,Modifier.size(19.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("GitHub 原始下载",fontSize=16.sp,fontWeight=FontWeight.SemiBold)
                 }
             }else{
                 Primary("安装更新",!running,Icons.Rounded.InstallMobile){

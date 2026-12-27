@@ -18,8 +18,12 @@ import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
+internal const val ACCELERATOR_HOST="gh-proxy.com"
+internal enum class DownloadSource { GITHUB, ACCELERATED }
+
 data class Release(val version:String,val code:Int,val url:String,val size:Long,val digest:String,val notes:String,
                    val assetId:Long) {
+    val acceleratedUrl get()="https://$ACCELERATOR_HOST/$url"
     val downloadUrls:List<String> get() = if (assetId>0) listOf(
         "https://api.github.com/repos/$repo/releases/assets/$assetId",url
     ) else listOf(url)
@@ -42,18 +46,26 @@ fun parseRelease(json:String,current:Int):Release? {
         ?: throw IOException("新版本尚未提供安装包")
     val url="https://github.com/$repo/releases/download/$tag/$filename"
     if(file.getString("browser_download_url")!=url) throw IOException("安装包地址与发布仓库不一致")
+    val notes=info.optString("body").lineSequence()
+        .filterNot { it.trimStart().startsWith("[加速下载](") }.joinToString("\n").trim().take(2000)
     return Release(tag.removePrefix("v"),code,url,file.getLong("size"),
-        file.optString("digest").removePrefix("sha256:"),info.optString("body").trim().take(2000),
+        file.optString("digest").removePrefix("sha256:"),notes,
         file.optLong("id",0L))
 }
 
+internal fun allowedUpdateUrl(address:URL,source:DownloadSource):Boolean {
+    val host=address.host.lowercase()
+    return address.protocol=="https" && (host=="api.github.com" || host=="github.com" ||
+        host.endsWith(".githubusercontent.com") ||
+        (source==DownloadSource.ACCELERATED && host==ACCELERATOR_HOST))
+}
+
 /** No application data is passed to this module. Only opened by explicit update actions. */
-private fun <T> github(url:String,block:(HttpsURLConnection)->T):T {
+private fun <T> updateRequest(url:String,source:DownloadSource,block:(HttpsURLConnection)->T):T {
     var address=URL(url)
     repeat(5){
-        val host=address.host.lowercase()
-        if(address.protocol!="https" || !(host in setOf("api.github.com","github.com") || host.endsWith(".githubusercontent.com")))
-            throw IOException("更新地址无效")
+        if(!allowedUpdateUrl(address,source)) throw IOException("更新地址无效")
+        val service=if(address.host.equals(ACCELERATOR_HOST,true)) "加速服务" else "GitHub"
         val c=address.openConnection() as HttpsURLConnection
         try {
             c.instanceFollowRedirects=false
@@ -66,9 +78,9 @@ private fun <T> github(url:String,block:(HttpsURLConnection)->T):T {
             when(val code=c.responseCode) {
                 200 -> return block(c)
                 301,302,303,307,308 -> address=URL(address,c.getHeaderField("Location"))
-                403,429 -> throw IOException("GitHub 请求受限，请稍后重试")
+                403,429 -> throw IOException("${service} 请求受限，请稍后重试")
                 404 -> throw IOException("暂未找到发布版本")
-                else -> throw IOException("GitHub 返回 $code")
+                else -> throw IOException("${service} 返回 $code")
             }
         } finally { c.disconnect() }
     }
@@ -76,7 +88,9 @@ private fun <T> github(url:String,block:(HttpsURLConnection)->T):T {
 }
 
 suspend fun checkLatest()=withContext(Dispatchers.IO){
-    github(latest){c->c.inputStream.bufferedReader().use { parseRelease(it.readText(),BuildConfig.VERSION_CODE) }}
+    updateRequest(latest,DownloadSource.GITHUB){c->
+        c.inputStream.bufferedReader().use { parseRelease(it.readText(),BuildConfig.VERSION_CODE) }
+    }
 }
 
 internal fun hashOf(file: File): String {
@@ -100,8 +114,12 @@ suspend fun cachedUpdate(context: Context, release: Release):File? = withContext
     apk
 }
 
-internal fun transfer(release:Release,tmp:File,fetch:(String, File)->Unit){
-    val routes=release.downloadUrls
+internal fun transfer(release:Release,tmp:File,source:DownloadSource=DownloadSource.GITHUB,
+                      fetch:(String, File)->Unit){
+    val routes=when(source){
+        DownloadSource.GITHUB -> release.downloadUrls
+        DownloadSource.ACCELERATED -> listOf(release.acceleratedUrl)
+    }
     for((i,url) in routes.withIndex()){
         try {
             fetch(url,tmp)
@@ -115,15 +133,16 @@ internal fun transfer(release:Release,tmp:File,fetch:(String, File)->Unit){
     }
 }
 
-suspend fun download(context: Context,release: Release,progress:(Int)->Unit)=withContext(Dispatchers.IO){
+internal suspend fun download(context:Context,release:Release,source:DownloadSource,
+                              progress:(Int)->Unit)=withContext(Dispatchers.IO){
     val folder=File(context.cacheDir,"updates").apply { mkdirs() }
     val tmp=File.createTempFile("download-", ".part",folder)
     val apk=File(folder,"Band.apk")
     try {
-        transfer(release,tmp){url,target->
+        transfer(release,tmp,source){url,target->
             ensureActive()
             progress(0)
-            github(url){c->
+            updateRequest(url,source){c->
                 c.inputStream.use { input -> target.outputStream().buffered().use { out ->
                     val b=ByteArray(65536)
                     var total=0L
