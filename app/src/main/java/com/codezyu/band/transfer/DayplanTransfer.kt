@@ -2,10 +2,10 @@ package com.codezyu.band.transfer
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,16 +34,22 @@ import java.util.zip.ZipOutputStream
 
 internal const val DAYPLAN="com.codezyu.dayplan"
 private const val DAYPLAN_CERT="8920794ae207fee1660e9ee1ed0091d85e85ed3a7c5bd9d6f8b0ebd0a51e33be"
+private const val DAYPLAN_ANDROID_8_CERT="6259721b9c312e0d1aac3a48924d37132ef54427a5e73144af64d51d2e892058"
 
 @Suppress("DEPRECATION")
 internal fun Context.trustedDayplan(caller:String?,output:Uri?):Boolean {
     if(caller!=DAYPLAN || output?.scheme!="content" || output.authority!="$DAYPLAN.band.import" ||
         output.path!="/incoming/band.zip") return false
     return runCatching {
-        val signature=packageManager.getPackageInfo(caller,PackageManager.GET_SIGNATURES).signatures!!.single()
+        // Dayplan's V3 lineage rotates at API 28. GET_SIGNATURES otherwise returns its oldest signer.
+        val signature=if(Build.VERSION.SDK_INT>=28)
+            packageManager.getPackageInfo(caller,PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo!!.apkContentsSigners.single()
+        else packageManager.getPackageInfo(caller,PackageManager.GET_SIGNATURES).signatures!!.single()
         val digest=MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
             .joinToString("") { (it.toInt() and 255).toString(16).padStart(2,'0') }
-        digest==DAYPLAN_CERT || (BuildConfig.DEBUG && packageManager.checkSignatures(packageName,caller)==PackageManager.SIGNATURE_MATCH)
+        val expected=if(Build.VERSION.SDK_INT>=28) DAYPLAN_CERT else DAYPLAN_ANDROID_8_CERT
+        digest==expected || (BuildConfig.DEBUG && packageManager.checkSignatures(packageName,caller)==PackageManager.SIGNATURE_MATCH)
     }.getOrDefault(false)
 }
 

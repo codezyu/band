@@ -6,7 +6,6 @@
 
 交接完成后 Band 停止连接和自动同步，旧数据仍保留在本机。请在日序授予「附近设备」，核对同步和睡眠记录后，只需使用日序。导入失败可从日序再次发起。若决定改回旧 Band，先在日序停止手环连接，再打开 Band 选择恢复管理。
 
-
 为华为手环 8 开发的独立 Android 客户端。Kotlin 和 Jetpack Compose 负责界面、蓝牙与设备交互，Rust 负责活动记录解码、跨日睡眠统计与 SQLite 存储。适用于 Android 8.0 及以上的 ARM64 手机，另含 x86_64 模拟器版本的原生库。
 
 [下载最新正式版](https://github.com/codezyu/band/releases/latest) · [本地只读接口](docs/health-provider.md) · [验收记录与实测说明](docs/validation.md) · [来源与许可](NOTICE.md)
