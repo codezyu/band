@@ -40,6 +40,19 @@ private val symbols=listOf(Icons.Rounded.Favorite,Icons.Rounded.Bedtime,Icons.Ro
 @Composable private fun BandRoot(band:Band) {
     val ctx=androidx.compose.ui.platform.LocalContext.current
     val s by band.state.collectAsStateWithLifecycle()
+    if(s.handedOff){
+        Surface(Modifier.fillMaxSize()){
+            Column(Modifier.safeDrawingPadding().padding(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+                Text("手环已交给日序",style=MaterialTheme.typography.headlineSmall)
+                Text("Band 已暂停连接和定时同步，原有数据仍保存在本机。请前往日序完成迁移。")
+                val launch=ctx.packageManager.getLaunchIntentForPackage("com.codezyu.dayplan")
+                if(launch!=null) Button({ctx.startActivity(launch)}){Text("打开日序")}
+                Text("如果迁移失败，可以恢复 Band。请先确认日序未在连接同一个手环。")
+                TextButton({band.resumeStandalone()}){Text("恢复由 Band 管理")}
+            }
+        }
+        return
+    }
     val scope=rememberCoroutineScope()
     var page by rememberSaveable{ mutableStateOf(Page.HEALTH) }
     var dayNumber by rememberSaveable{mutableLongStateOf(LocalDate.now().toEpochDay())}

@@ -58,7 +58,7 @@ private data class FaceDialog(val cover:FaceCover,val uri:Uri?=null,val installe
     }
     val supported=s.features.isEmpty() || s.has(0x27,1)
     val ready=s.address!=null && supported && !s.edits.facesBusy
-    Status(s)
+    Status(s,Page.FACES)
     BuiltInGallery(library,!s.edits.facesBusy){item,uri-> detail=FaceDialog(item,uri)}
     if(s.address==null) Caption("可以先预览，连接手环后再安装。")
     else if(!supported) Caption("本次同步没有检测到可管理的表盘服务。")

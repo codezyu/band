@@ -174,30 +174,76 @@ internal fun syncWindows(end:Int, heads:JSONObject, checkedActivity:Long, lastCo
     )
 }
 
-suspend fun Session.fetchHealth(store:HealthStore):List<String>{
+internal class HealthReadFailure(message:String):BandError(message)
+
+/**
+ * Keep successful streams in memory until the entire read has finished. Only the read side
+ * of an existing pairing may reconnect here. An incomplete page never enters the batch.
+ */
+internal suspend fun Session.fetchHealth(
+    store:HealthStore,
+    reconnect:(suspend ()->Session)?=null,
+):List<String>{
     val end=Instant.now().epochSecond.toInt()
     val from=syncWindows(end,store.syncHeads(end),store.lastActivityCheck,store.lastSync)
-    val missing=mutableListOf<String>()
-    suspend fun part(name:String,block:suspend ()->Unit):Boolean {
-        report("正在同步$name")
-        try {block(); return true}
-        catch(e:BandError){missing.add(name)}
-        catch(e:HuaweiPacket.ParseException){missing.add(name)}
-        return false
-    }
     val points=JSONArray()
     val batch=JSONObject().put("points",points)
-    val activity=part("活动与心率"){batch.put("minutes",pages(false,from.activity,end))}
-    // As in Gadgetbridge, try the read-only 07/03 even if it wasn't advertised.
-    // A missing counter must not discard the completed minute stream.
-    val totals=part("今日汇总"){
-        if(!todayTotals(points)) missing.add("今日累计步数")
+    val finished=mutableSetOf<String>()
+    val missing=linkedMapOf<String,String>()
+    val activity="活动与心率"
+    val sleep="睡眠"
+    val file="科学睡眠"
+    val totals="今日汇总"
+    var hasTotals=false
+    var session=this
+    var recoveryFailure:String?=null
+    fun hasSleep()=sleep in finished || file in finished
+    fun hasStreams()=activity in finished || hasSleep() || hasTotals
+
+    suspend fun read(first:Boolean) {
+        suspend fun part(name:String,block:suspend Session.()->Unit) {
+            if(name in finished) return
+            session.report("正在同步$name")
+            try {
+                session.block()
+                finished.add(name)
+                missing.remove(name)
+            } catch(e:BandError) {
+                missing[name]=e.message ?: "读取失败"
+                // A dead retained link otherwise incurs a separate full timeout for every stream.
+                if(first && reconnect!=null && e is ResponseTimeout && name==activity) throw e
+            } catch(e:HuaweiPacket.ParseException) {
+                missing[name]="回复格式异常"
+            } catch(e:java.io.IOException) {
+                missing[name]="蓝牙传输中断"
+                throw e
+            }
+        }
+        part(activity){ batch.put("minutes",pages(false,from.activity,end)) }
+        part(totals){
+            hasTotals=todayTotals(points)
+            if(!hasTotals) missing["今日累计步数"]="未返回累计步数"
+        }
+        part(sleep){ batch.put("legacy",pages(true,from.sleep,end)) }
+        if(session.supports(7,0x16) || session.hasExtension(143))
+            part(file){ syncTruSleep(batch,from.sleepFile,end) }
+        if(session.supports(0x20,9)) part("压力"){ syncStress(store,points,from.stress,end) }
     }
-    val sleep=part("睡眠"){batch.put("legacy",pages(true,from.sleep,end))}
-    val sleepFile=if(supports(7,0x16) || hasExtension(143)) part("科学睡眠"){syncTruSleep(batch,from.sleepFile,end)} else false
-    if(supports(0x20,9)) part("压力"){syncStress(store,points,from.stress,end)}
-    if(!activity && !sleep && !sleepFile && !(totals && points.length()>0))
-        throw BandError("手环已连接，但未能读取活动与睡眠记录")
-    store.publish(batch,if(activity) end*1000L else null,activity && (sleep || sleepFile))
-    return missing
+    for(attempt in 0..1){
+        var interrupted=false
+        try { read(attempt==0) } catch(_:java.io.IOException){ interrupted=true }
+        if(attempt!=0 || reconnect==null || (!interrupted && activity in finished && hasSleep())) break
+        session.report("健康记录读取中断，正在重新连接手环…")
+        try { session=reconnect() }
+        catch(e:kotlinx.coroutines.CancellationException){throw e}
+        catch(_:Exception){ recoveryFailure="重新连接未成功"; break }
+    }
+    if(!hasStreams()){
+        val reason=recoveryFailure ?: missing.entries.firstOrNull()?.let { "${it.key} · ${it.value}" } ?: "未收到记录"
+        throw HealthReadFailure("同步未完成，$reason。已保留本机记录，请靠近手环后重试。")
+    }
+    store.publish(batch,if(activity in finished) end*1000L else null,activity in finished && hasSleep())
+    if(activity !in finished) missing.putIfAbsent(activity,"未完成")
+    if(!hasSleep()) missing.putIfAbsent(sleep,"未完成")
+    return missing.keys.toList()
 }

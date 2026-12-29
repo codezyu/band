@@ -68,7 +68,7 @@ class BandConnection(private val app:Context,private val band:Band) {
     }
     fun disableForwarding()=configure(current.value.options.copy(enabled=false))
 
-    internal fun shouldRun()=state.value.maintain && band.state.value.address!=null && app.permitted(false)
+    internal fun shouldRun()=!band.state.value.handedOff && state.value.maintain && band.state.value.address!=null && app.permitted(false)
 
     /** Only a visible activity or an explicit pairing action starts the companion service. */
     fun refresh() {

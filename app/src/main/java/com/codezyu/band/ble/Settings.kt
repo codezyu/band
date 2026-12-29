@@ -3,6 +3,10 @@ package com.codezyu.band.ble
 
 import com.codezyu.band.wire.*
 import java.time.LocalTime
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class AlarmSlot(val id:Int,val time:LocalTime,val repeat:Int,val name:String,val enabled:Boolean)
 data class Face(val name:String,val version:String,val current:Boolean,val factory:Boolean,val title:String?=null)
@@ -87,6 +91,42 @@ suspend fun Session.find(start:Boolean) {
         complete=true
     }
     send(command.serialize())
+}
+
+/** Config replies share 37/01 with other features. A sent request alone cannot prove vibration. */
+internal suspend fun Session.locate(durationMs:Long=5000):String {
+    find(true)
+    var acknowledged=false
+    var rejected=false
+    try {
+        withTimeoutOrNull(durationMs) {
+            while(true) {
+                val packet=next()
+                if(packet.serviceId.toInt()!=0x37 || packet.commandId.toInt()!=1){
+                    handleEvent(packet)
+                    continue
+                }
+                val fields=packet.tlv ?: continue
+                val named=(1..2).filter { fields.contains(it) }.map { fields.getString(it) }
+                if(named.isNotEmpty() && named.none { it=="findDevice" || it=="hw.unitedevice.finddevice" }) continue
+                val result=fields.getAsInteger(0x7f,-1)
+                if(result>0 && result!=HuaweiConstants.RESULT_SUCCESS_INT){
+                    rejected=true
+                    throw BandError("手环拒绝查找指令（37/01 · %X）".format(result))
+                }
+                if(!fields.contains(0x83)) continue
+                val replies=fields.getObject(0x83).getObjects(0x84)
+                if(replies.any { it.getAsInteger(5,-1)==900100002 && it.getAsInteger(6,-1)==2 }){
+                    acknowledged=true
+                    report("手环已回应查找指令")
+                    awaitCancellation()
+                }
+            }
+        }
+    } finally {
+        if(!rejected) withContext(NonCancellable){ find(false) }
+    }
+    return if(acknowledged) "手环已回应，查找结束" else "查找指令已发送，手环未回执，请确认是否振动"
 }
 
 private suspend fun Session.readFaceList():Watchface.DeviceWatchInfo.Response {

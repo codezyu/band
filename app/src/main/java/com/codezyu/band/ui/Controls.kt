@@ -119,7 +119,7 @@ private fun repeats(mask:Int)=when(mask){
 @Composable fun AlarmPage(band:Band,s:BandState) {
     var editing by remember {mutableStateOf<AlarmSlot?>(null)}
     var remove by remember {mutableStateOf<AlarmSlot?>(null)}
-    Status(s)
+    Status(s,Page.ALARMS)
     if(s.features.isNotEmpty() && !s.has(8,1)){
         Caption("此固件没有报告普通闹钟设置能力。")
         return

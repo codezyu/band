@@ -166,6 +166,8 @@ private class GattLink : BluetoothGattCallback(),BandLink {
             }
         } finally {
             runCatching { gatt.close() }
+            // A timed-out disconnect need not produce another Android callback.
+            disconnected.complete(Unit)
             inbox.close()
         }
     }

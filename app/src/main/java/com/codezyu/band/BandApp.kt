@@ -14,6 +14,7 @@ import com.codezyu.band.ble.*
 import com.codezyu.band.data.HealthStore
 import com.codezyu.band.data.FaceLibrary
 import com.codezyu.band.data.preview
+import com.codezyu.band.transfer.writeDayplanTransfer
 import com.codezyu.band.weather.WeatherSync
 import com.codezyu.band.wire.GB
 import com.codezyu.band.wire.HuaweiCrypto
@@ -23,7 +24,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -55,7 +55,8 @@ data class BandState(
     val controls:Map<Setting,SettingValue> = emptyMap(),
     val edits:DeviceEdits=DeviceEdits(),val holdingLink:Boolean=false,
     val alarms:List<AlarmSlot>?=null, val faces:List<Face>?=null,
-    val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0
+    val period:Int=2, val onOpen:Boolean=true, val goal:Int=480, val revision:Int=0,
+    val healthIncomplete:Boolean=false,val handedOff:Boolean=false
 ){
     val occupied get()=busy || edits.pending.isNotEmpty()
     fun has(service:Int,cmd:Int)=features.contains(service*256+cmd)
@@ -86,7 +87,8 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         find=pair.getBoolean("find",false),
         edits=DeviceEdits.decode(pair.getString("edits",null)),
         controls=Setting.entries.mapNotNull { key -> pair.getString(key.name,null)?.let { key to SettingValue.parse(it) } }.toMap(),
-        period=prefs.getInt("period",2),onOpen=prefs.getBoolean("open",true),goal=prefs.getInt("goal",480)
+        period=prefs.getInt("period",2),onOpen=prefs.getBoolean("open",true),goal=prefs.getInt("goal",480),
+        handedOff=prefs.getBoolean("handedOff",false)
     )
     private fun report(text:String) {current.update { it.copy(message=text) }}
     fun feedback(text:String,failed:Boolean=false) {
@@ -100,13 +102,37 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     private fun schedule() {
         val work=WorkManager.getInstance(app)
         val s=state.value
-        if (s.period==0 || s.address==null) work.cancelUniqueWork("sync")
+        if (s.period==0 || s.address==null || s.handedOff) work.cancelUniqueWork("sync")
         else work.enqueueUniquePeriodicWork("sync",ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<SyncWorker>(s.period.toLong(),TimeUnit.HOURS)
                 .setInitialDelay(s.period.toLong(),TimeUnit.HOURS).build())
     }
     fun needsRefresh()=state.value.let {
-        it.address!=null && !it.occupied && System.currentTimeMillis()-store.lastActivityCheck>15*60_000L
+        !it.handedOff && it.address!=null && !it.occupied && System.currentTimeMillis()-store.lastActivityCheck>15*60_000L
+    }
+
+    suspend fun transfer(uri:Uri)=withContext(Dispatchers.IO){
+        sessions.access(keep={connection.keepLink}){
+            check(!state.value.occupied && !state.value.scanning)
+            current.update { it.copy(busy=true,message="正在交接手环资料…") }
+            try {
+                requireNotNull(app.contentResolver.openOutputStream(uri,"wt")).use {
+                    writeDayplanTransfer(app,store,it)
+                }
+                check(prefs.edit().putBoolean("handedOff",true).commit())
+                current.update { it.copy(handedOff=true) }
+                schedule()
+                discard()
+                withContext(Dispatchers.Main.immediate){connection.refresh()}
+            } finally {current.update { it.copy(busy=false,message="") }}
+        }
+    }
+
+    fun resumeStandalone(){
+        prefs.edit().putBoolean("handedOff",false).apply()
+        current.update { it.copy(handedOff=false) }
+        schedule()
+        connection.refresh()
     }
 
     suspend fun scan(){
@@ -129,6 +155,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     }
 
     private suspend fun openSession(chosen:Peripheral?,reconnect:Boolean):Session {
+        if(state.value.handedOff) throw BandError("手环已交给日序")
         val address=chosen?.address ?: state.value.address ?: throw BandError("请先连接手环")
         val identity=identity(address)
         val first=chosen!=null && pair.getString("address",null)!=address
@@ -169,18 +196,28 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     internal suspend fun <T> onSession(session:Session,action:suspend Session.()->T):T? =
         sessions.onSession(session,action)
 
-    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, action:suspend Session.()->String) =
+    private suspend fun perform(chosen:Peripheral?=null, editing:Boolean=false, health:Boolean=false,
+                                action:suspend Session.(List<String>)->String) =
         withContext(Dispatchers.IO) { sessions.access(keep={connection.keepLink}) {
-        if(chosen==null && state.value.address==null) return@access
+        if(state.value.handedOff || (chosen==null && state.value.address==null)) return@access
         current.update {it.copy(busy=true,failed=false,message=if(live!=null)"正在处理…" else "正在连接手环…",found=emptyList())}
         try {
             val session=acquire { openSession(chosen,editing || connection.keepLink) }
-            feedback(session.action())
+            val missing=if(health) session.fetchHealth(store) {
+                discard()
+                acquire { openSession(null,true) }
+            } else emptyList()
+            if(health) current.update { it.copy(healthIncomplete="睡眠" in missing || "科学睡眠" in missing) }
+            val active=live
+            if(active==null) feedback("部分完成，未读取${missing.joinToString("、")}。重新连接未成功。",true)
+            else feedback(active.action(missing))
         } catch(e:CancellationException) {
+            if(health) discard()
             if(editing) resetActive()
             report("已停止本次连接")
             throw e
         } catch(e:Exception) {
+            if(health) current.update { it.copy(healthIncomplete=true) }
             val text=when {
                 e is SecurityException -> "请在系统设置中允许访问附近设备"
                 e is IOException && (e is BandError || e.message?.any { it.code>255 }==true) -> e.message!!
@@ -188,6 +225,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
                 editing -> "连接中断，手环未确认操作"
                 else -> "读取失败，${state.value.message}。已保留本地记录。"
             }
+            if(health || e is ResponseTimeout || (e is IOException && e !is BandError)) discard()
             if(editing) completeEdit(text)
             feedback(text,true)
         } finally {
@@ -200,8 +238,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
         val forecast=if(weather.enabled) async { weather.load(background) } else null
         var retained:Session?=null
         try {
-            perform(chosen) {
-                val missing=fetchHealth(store)
+            perform(chosen,health=true) { missing->
                 val health=if(missing.isEmpty()) "同步完成" else "部分完成，未读取${missing.joinToString("、")}"
                 if(forecast!=null){
                     // Do not hold the shared BLE session while waiting for a slow location/network fix.
@@ -333,10 +370,7 @@ class Band(private val app:Context, private val wakeEdits:()->Unit={DeviceEditWo
     }
     suspend fun findBand()=perform {
         report("正在查找手环")
-        find(true)
-        delay(5000)
-        find(false)
-        "查找结束"
+        locate()
     }
     private suspend fun Session.applyFace(face:Face,delete:Boolean):String {
         report(if(delete) "正在删除表盘" else "正在切换表盘")

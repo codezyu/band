@@ -15,6 +15,8 @@ internal class CommandRejected(val service:Int,val command:Int,val status:Int):
     BandError("手环拒绝指令（%02X/%02X · %X）".format(service,command,status))
 
 internal class LinkTimeout:BandError("读取连接参数超时（01/01），请将手环靠近手机并确认其他运动应用已断开。")
+internal class ResponseTimeout(service:Int,command:Int):
+    BandError("手环响应超时（%02X/%02X）".format(service,command))
 
 /** Only the read-only link probe may be repeated. Authentication and writes are outside its retry. */
 internal suspend fun openBandLink(
@@ -98,7 +100,7 @@ class Session(val link:BandLink, val identity:PairIdentity, val report:(String)-
             }
             message
         } ?: if(service==1 && command==1) throw LinkTimeout()
-             else throw BandError("手环响应超时（%02X/%02X）".format(service,command))
+             else throw ResponseTimeout(service,command)
         val status=result.tlv?.getAsInteger(0x7f,-1) ?: -1
         val weatherReady=service==0x0f && command==9 && status==0x000186a3
         if (status>0 && status!=HuaweiConstants.RESULT_SUCCESS_INT && !weatherReady && result !is DeviceConfig.SecurityNegotiation.Response)

@@ -34,19 +34,32 @@ enum class Page(val title:String) {
     FORWARD("通知转发"),WEATHER("天气同步"),DATA("数据管理"),UPDATE("应用更新"),SYNC("同步方式"),ABOUT("关于 Band")
 }
 
-@Composable fun Status(s:BandState){
-    val waiting=s.edits.pending.size
-    val errors=s.edits.failures
+internal fun BandState.statusFor(page:Page):Pair<String,Boolean>{
+    val s=this
+    val waiting=edits.pending.size
+    val errors=edits.failures.filterKeys { label ->
+        when(page){
+            Page.FACES -> label.endsWith("表盘")
+            Page.ALARMS -> label.endsWith("闹钟")
+            else -> false
+        }
+    }
     val message=when {
         waiting>0 -> {
             val status=if(s.busy && !s.holdingLink)s.message else "已排队，等待连接手环"
             "$status · 待确认 $waiting 项。可离开页面。"
         }
-        s.failed || s.busy -> s.message
+        s.busy -> s.message
         errors.isNotEmpty() -> errors.entries.joinToString("\n") { "${it.key}未确认：${it.value}" }
         else -> s.message
     }
     val failed=waiting==0 && !s.busy && (s.failed || errors.isNotEmpty())
+    return message to failed
+}
+
+@Composable fun Status(s:BandState,page:Page=Page.DEVICE){
+    val waiting=s.edits.pending.size
+    val (message,failed)=s.statusFor(page)
     if(message.isNotEmpty() || s.busy){
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(if(failed)scheme.errorContainer else scheme.surface)

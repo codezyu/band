@@ -34,7 +34,8 @@ import kotlin.math.*
                 .clip(CircleShape).background(Color.White.copy(alpha=.12f)).clickable { editing=true }.padding(horizontal=11.dp,vertical=7.dp))
         }
         Spacer(Modifier.height(15.dp))
-        Text(total?.let(::duration) ?: "暂无睡眠记录",color=Color.White,fontSize=if(total==null)25.sp else 32.sp,fontWeight=FontWeight.Bold)
+        val unfinished=day.date==LocalDate.now() && s.healthIncomplete
+        Text(total?.let(::duration) ?: if(unfinished)"睡眠记录待同步" else "暂无睡眠记录",color=Color.White,fontSize=if(total==null)25.sp else 32.sp,fontWeight=FontWeight.Bold)
         if(n!=null){
             val partial=snap.sessions.any{ it.unspecified>0 }
             if(!partial) {
@@ -50,7 +51,11 @@ import kotlin.math.*
             },color=lavender)
             day.metrics["score"]?.let { Caption("手环报告的睡眠评分  $it",color=lavender) }
         } else {
-            Caption(if(s.address==null)"连接手环，查看每晚的睡眠变化。" else "佩戴手环入睡，醒来后同步数据。",Modifier.padding(top=7.dp),lavender)
+            Caption(when {
+                s.address==null -> "连接手环，查看每晚的睡眠变化。"
+                unfinished -> "本次同步未完成。请靠近手环后点右上角重试，历史记录仍保留。"
+                else -> "佩戴手环入睡，醒来后同步数据。"
+            },Modifier.padding(top=7.dp),lavender)
         }
     }
     if(s.address==null && n==null) PairCard(connect)

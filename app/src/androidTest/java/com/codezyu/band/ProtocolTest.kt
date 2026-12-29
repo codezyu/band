@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.codezyu.band.ble.*
 import com.codezyu.band.data.*
+import com.codezyu.band.transfer.trustedDayplan
+import com.codezyu.band.transfer.writeDayplanTransfer
 import com.codezyu.band.wire.*
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -175,5 +177,98 @@ class ProtocolTest {
         val row=store.load(day,1).dailySummary(day,store.lastSync)
         assertEquals(250L,row["steps"])
         assertEquals(3L,row["active_energy_kcal"])
+    }
+
+    @Test fun failedReadsReconnectOnceAndRecoverOvernightSleep() = runBlocking {
+        identity.params.secretKey=peripheral.secretKey
+        val first=Session(link,identity){}
+        for(cmd in listOf(10,3,12)) reply(7,cmd,HuaweiTLV().put(0x7f,0x186a4))
+        var attempts=0
+        val missing=first.fetchHealth(store){
+            attempts++
+            assertEquals(0L,store.lastActivityCheck)
+            oneSync()
+            Session(link,identity){}.also { it.identify() }
+        }
+        assertTrue(missing.isEmpty())
+        assertEquals(1,attempts)
+        assertEquals(160L,store.load(day,1).mainSleep?.exactMinutes)
+        assertEquals(42,store.load(day,1).day.metrics["steps"])
+        assertTrue(data.isEmpty())
+    }
+
+    @Test fun secondFailureKeepsOriginalDataAndExplainsTheFailedCommand() = runBlocking {
+        identity.params.secretKey=peripheral.secretKey
+        store.ingest(JSONObject("""{"points":[[$epoch,"steps",83]]}"""))
+        repeat(2){ for(cmd in listOf(10,3,12)) reply(7,cmd,HuaweiTLV().put(0x7f,0x186a4)) }
+        var attempts=0
+        val failure=runCatching {
+            Session(link,identity){}.fetchHealth(store){attempts++;Session(link,identity){}}
+        }.exceptionOrNull()
+        assertTrue(failure is HealthReadFailure)
+        assertTrue(failure!!.message!!.contains("07/0A"))
+        assertEquals(1,attempts)
+        assertEquals(83,store.load(day,1).day.metrics["steps"])
+        assertEquals(0L,store.lastSync)
+        assertTrue(data.isEmpty())
+    }
+
+    @Test fun retryOnlyMissingSleepWithoutResendingCompletedActivity() = runBlocking {
+        identity.params.secretKey=peripheral.secretKey
+        page(10,HuaweiTLV().put(2,1.toShort()))
+        activityPage(0,epoch,250,3456)
+        page(3,HuaweiTLV().put(0x83,HuaweiTLV().put(5,700)))
+        reply(7,12,HuaweiTLV().put(0x7f,0x186a4))
+        page(12,HuaweiTLV().put(2,0.toShort()))
+        val missing=Session(link,identity){}.fetchHealth(store){ Session(link,identity){} }
+        assertTrue(missing.isEmpty())
+        assertEquals(listOf(10,11,3,12,12),sent.map { it.second })
+        assertEquals(250,store.load(day,1).day.metrics["steps"])
+        assertTrue(store.lastSync>0)
+    }
+
+    @Test fun findOnlyAcknowledgesItsOwnCommandAndAlwaysStops()=runBlocking {
+        identity.params.secretKey=peripheral.secretKey
+        val session=Session(link,identity){}.apply {extensions=ByteArray(10).also { it[9]=0x80.toByte() }}
+        reply(0x37,1,HuaweiTLV().put(1,"unrelated").put(0x7f,0x186a4))
+        reply(0x37,1,HuaweiTLV().put(1,"findDevice").put(2,"hw.unitedevice.finddevice")
+            .put(0x83,HuaweiTLV().put(0x84,HuaweiTLV().put(5,900100002).put(6,2.toByte()))))
+        assertTrue(session.locate(400).contains("已回应"))
+        assertEquals(listOf(0x37 to 1,0x37 to 1),sent)
+        reply(0x37,1,HuaweiTLV().put(1,"findDevice").put(0x7f,0x186a4))
+        val error=runCatching {session.locate(400)}.exceptionOrNull()
+        assertTrue(error is BandError && error.message!!.contains("37/01"))
+        assertEquals(3,sent.size)
+    }
+
+    @Test fun handoffContainsVerifiedHealthAndSettingsWithoutModifyingSource(){
+        val destination=android.net.Uri.parse("content://com.codezyu.dayplan.band.import/incoming/band.zip")
+        assertFalse(ctx.trustedDayplan("another.app",destination))
+        assertFalse(ctx.trustedDayplan(null,destination))
+        assertFalse(ctx.trustedDayplan("com.codezyu.dayplan",android.net.Uri.parse("content://other.app/")))
+        val device=ctx.getSharedPreferences("device",Context.MODE_PRIVATE)
+        val archive=File(ctx.noBackupFilesDir,"test-transfer.zip")
+        val snapshot=File(ctx.noBackupFilesDir,"test-snapshot.db")
+        try {
+            device.edit().putString("name","Band fixture").putStringSet("features",setOf("1","2")).commit()
+            store.publish(JSONObject("""{"points":[[$epoch,"steps",52]]}"""),epoch*1000L,true)
+            archive.outputStream().use {writeDayplanTransfer(ctx,store,it)}
+            java.util.zip.ZipFile(archive).use { zip->
+                val settings=JSONObject(zip.getInputStream(zip.getEntry("settings.json")).bufferedReader().readText())
+                assertEquals("Band fixture",settings.getJSONObject("device").getJSONArray("name").getString(1))
+                assertEquals(2,settings.getJSONObject("device").getJSONArray("features").getJSONArray(1).length())
+                assertEquals(store.lastSync,settings.getJSONObject("history").getJSONArray("lastSync").getLong(1))
+                assertFalse(settings.has("timeline-grants"))
+                assertNotNull(zip.getEntry("complete"))
+                zip.getInputStream(zip.getEntry("band.db")).use {input->snapshot.outputStream().use { input.copyTo(it) }}
+            }
+            val head=JSONObject(BandCore.run(snapshot.path,"sync_heads",epoch.toString()))
+            assertEquals(epoch,head.getInt("activity"))
+            assertEquals(52,store.load(day,1).day.metrics["steps"])
+        } finally {
+            device.edit().clear().commit()
+            archive.delete()
+            snapshot.delete()
+        }
     }
 }
